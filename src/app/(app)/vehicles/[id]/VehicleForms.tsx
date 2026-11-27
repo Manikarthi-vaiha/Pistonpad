@@ -15,6 +15,7 @@ import { DocFields, FinanceSection, PaymentModeSelect, PaymentSplitsInput } from
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PhoneInput } from "@/lib/phone-input";
 import { KmInput } from "@/lib/km-input";
+import { NameWithTitleInput } from "@/lib/name-with-title-input";
 
 type Action = (id: number, s: VehicleState, f: FormData) => Promise<VehicleState>;
 
@@ -158,7 +159,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
             </dl>
           </div>
         )}
-        <Field label="Buyer name"><Input name="buyer" required maxLength={40} /></Field>
+        <Field label="Buyer name"><NameWithTitleInput name="buyer" required /></Field>
         <Field label="Buyer phone"><PhoneInput name="phone" /></Field>
         <Field label="Paid by" hint="Exchange = customer gives their old bike as part-payment" className="col-span-2">
           <PaymentModeSelect defaultValue="Cash" financiers={financiers} salePrice={salePrice} onModeChange={setMode} />

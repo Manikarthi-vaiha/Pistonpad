@@ -12,6 +12,8 @@ import { DOC_CHECKLIST } from "@/lib/regno";
 import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, markDueReceivedAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PhoneInput } from "@/lib/phone-input";
+import { KmInput } from "@/lib/km-input";
+import { NameWithTitleInput } from "@/lib/name-with-title-input";
 
 /** Tap to tick the papers handed over (sale) or received (purchase). Starts with the papers the shop holds. */
 export function PapersPicker({ initial, label }: { initial: string[]; label: string }) {
@@ -42,7 +44,7 @@ export function DocFields({ who, nowTime, odometerKm, papers, address = "", idPr
     <>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Time" hint="When the bike changed hands"><Input name="time" type="time" defaultValue={nowTime} required /></Field>
-        <Field label="Odometer (km)"><Input name="odometerKm" inputMode="numeric" defaultValue={odometerKm ?? ""} /></Field>
+        <Field label="Odometer"><KmInput name="odometerKm" defaultValue={odometerKm ?? ""} /></Field>
         <Field label={`${who} address`} className="col-span-2"><Input name="address" defaultValue={address} /></Field>
         <Field label={`${who} ID proof`} hint="Last 4 digits are enough, e.g. Aadhaar ••••1234" className="col-span-2">
           <Input name="idProof" defaultValue={idProof} placeholder="Aadhaar ••••1234" />
@@ -291,7 +293,7 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
             ? <PaymentModeSelect defaultValue={defaults.mode || "Cash"} financiers={financiers} salePrice={salePrice} />
             : <Select name="mode" defaultValue={defaults.mode || "Cash"}>{BIKE_PAYMENT_MODES.filter((m) => m !== "Finance").map((m) => <option key={m}>{m}</option>)}</Select>}
         </Field>
-        <Field label={sale ? "Buyer name" : "Seller name (as on RC)"} className="col-span-2"><Input name="party" defaultValue={defaults.party} required /></Field>
+        <Field label={sale ? "Buyer name" : "Seller name (as on RC)"} className="col-span-2"><NameWithTitleInput name="party" defaultValue={defaults.party} required /></Field>
         <Field label={sale ? "Buyer phone" : "Seller phone"} className="col-span-2"><PhoneInput name="phone" defaultValue={defaults.phone} /></Field>
       </div>
       <DocFields who={sale ? "Buyer" : "Seller"} nowTime={nowTime} odometerKm={defaults.odometerKm} papers={defaults.papers}
