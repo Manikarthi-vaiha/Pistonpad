@@ -94,7 +94,7 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
             <datalist id="vehicle-models">{models.map((m) => <option key={m.id} value={m.name} />)}</datalist>
           </Field>
           <Field label="Variant"><Input name="variant" defaultValue={initial?.variant} placeholder="e.g. Disc, BS6" /></Field>
-          <Field label="Year of manufacture"><Input name="mfgYear" inputMode="numeric" maxLength={4} defaultValue={n(initial?.mfg_year)} placeholder="2019" /></Field>
+          <Field label="Year of manufacture"><Input name="mfgYear" inputMode="numeric" maxLength={4} defaultValue={n(initial?.mfg_year)} placeholder="2019" onKeyDown={onIntegerKeyDown} onInput={onIntegerInput} /></Field>
           <Field label="Registration date"><DatePicker name="regDate" defaultValue={initial?.reg_date ?? ""} max={today()} ariaLabel="Registration date" /></Field>
           <Field label="Colour"><Input name="colour" defaultValue={initial?.colour} placeholder="Black" /></Field>
           <Field label="Fuel">
@@ -110,9 +110,9 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
       <Card>
         <CardHeader title="Owner" sub="As per the RC. Add earlier owners from the bike page after saving." />
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Current owner name" className="sm:col-span-2"><Input name="currentOwner" defaultValue={initial?.current_owner} /></Field>
+          <Field label="Current owner name" className="sm:col-span-2"><Input name="currentOwner" defaultValue={initial?.current_owner} maxLength={120} /></Field>
           <Field label="Owner phone"><PhoneInput name="ownerPhone" defaultValue={initial?.owner_phone ?? ""} /></Field>
-          <Field label="Number of owners" hint="Owner serial no. on the RC"><Input name="ownerCount" inputMode="numeric" defaultValue={initial?.owner_count ?? 1} /></Field>
+          <Field label="Number of owners" hint="Owner serial no. on the RC"><Input name="ownerCount" inputMode="numeric" defaultValue={initial?.owner_count ?? 1} onKeyDown={onIntegerKeyDown} onInput={onIntegerInput} /></Field>
           <Field label="Owner address" className="sm:col-span-2 lg:col-span-4"><Input name="ownerAddress" defaultValue={initial?.owner_address} /></Field>
         </div>
       </Card>
@@ -145,7 +145,7 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
               {Object.entries(INSURANCE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
-          <Field label="IDV ₹" hint="Insured value on the policy"><Input name="insuranceIdv" inputMode="decimal" defaultValue={n(initial?.insurance_idv)} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
+          <Field label="IDV ₹" hint="Insured value on the policy"><Input name="insuranceIdv" inputMode="numeric" defaultValue={n(initial?.insurance_idv)} onKeyDown={onIntegerKeyDown} onInput={onIntegerInput} /></Field>
           <Field label="Insurance valid till"><DatePicker name="insuranceValidTill" defaultValue={initial?.insurance_valid_till ?? ""} ariaLabel="Insurance valid till" /></Field>
         </Section>
         <Section title="PUC">

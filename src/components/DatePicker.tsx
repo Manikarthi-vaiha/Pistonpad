@@ -331,6 +331,11 @@ export function DatePicker({ name, value, defaultValue, onChange, max, min, aria
           value={text}
           onChange={handleTextChange}
           onBlur={handleBlur}
+          onKeyDown={(e) => {
+            const nav = ["Backspace", "Delete", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"];
+            if (nav.includes(e.key) || /^\d$/.test(e.key) || e.key === "/" || e.key === "-") return;
+            e.preventDefault();
+          }}
           placeholder={placeholder}
           aria-label={ariaLabel}
           className="num h-10 min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-3"
