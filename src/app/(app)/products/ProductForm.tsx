@@ -7,6 +7,7 @@ import { Check, Sparkles } from "lucide-react";
 import { Button, Card, CardHeader, cx, Field, Input, Notice, Select } from "@/components/ui";
 import type { Catalog } from "@/lib/products";
 import { saveProduct, type FormState } from "./actions";
+import { acceptDecimal, onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
 
 export type ProductFormValues = {
   id?: number; sku: string; name: string; brand_id: number | null; category_id: number | null; hsn: string; unit: string;
@@ -146,10 +147,10 @@ export function ProductForm({ catalog, initial, isOwner }: { catalog: Catalog; i
             <legend className="mb-3 text-[11.5px] font-semibold tracking-wider text-ink-3 uppercase">Buying prices</legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {isOwner ? (
-                <Field label="Cost price ₹" hint="From your regular supplier"><Input name="costPrice" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} /></Field>
+                <Field label="Cost price ₹" hint="From your regular supplier"><Input name="costPrice" inputMode="decimal" value={cost} onChange={(e) => setCost(acceptDecimal(e.target.value, cost))} onKeyDown={onDecimalKeyDown} /></Field>
               ) : <input type="hidden" name="costPrice" value={cost} />}
               <Field label="Showroom cost ₹" hint="When you buy it from a showroom / outside market">
-                <Input name="showroomCost" inputMode="decimal" value={showroomCost} onChange={(e) => setShowroomCost(e.target.value)} placeholder="Optional" />
+                <Input name="showroomCost" inputMode="decimal" value={showroomCost} onChange={(e) => setShowroomCost(acceptDecimal(e.target.value, showroomCost))} onKeyDown={onDecimalKeyDown} placeholder="Optional" />
               </Field>
             </div>
           </fieldset>
@@ -157,12 +158,12 @@ export function ProductForm({ catalog, initial, isOwner }: { catalog: Catalog; i
             <legend className="mb-3 text-[11.5px] font-semibold tracking-wider text-ink-3 uppercase">Selling prices</legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label="Wholesale rate ₹" hint={isOwner && margin ? `Mechanics & dealers · margin ${margin}` : "Mechanics & dealers"}>
-                <Input name="salePrice" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} required />
+                <Input name="salePrice" inputMode="decimal" value={price} onChange={(e) => setPrice(acceptDecimal(e.target.value, price))} onKeyDown={onDecimalKeyDown} required />
               </Field>
               <Field label="Showroom rate ₹" hint={isOwner && marginOf(retail, cost) ? `Walk-in customers · margin ${marginOf(retail, cost)}` : "Walk-in customers"}>
-                <Input name="retailPrice" inputMode="decimal" value={retail} onChange={(e) => setRetail(e.target.value)} placeholder={price || "Optional"} />
+                <Input name="retailPrice" inputMode="decimal" value={retail} onChange={(e) => setRetail(acceptDecimal(e.target.value, retail))} onKeyDown={onDecimalKeyDown} placeholder={price || "Optional"} />
               </Field>
-              <Field label="MRP ₹" hint="Optional"><Input name="mrp" inputMode="decimal" defaultValue={initial?.mrp ?? ""} /></Field>
+              <Field label="MRP ₹" hint="Optional"><Input name="mrp" inputMode="decimal" defaultValue={initial?.mrp ?? ""} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
             </div>
           </fieldset>
         </div>

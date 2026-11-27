@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Minus, Plus, Store, Trash2, UserRound, X } from "lucide-react";
 import { PartPicker, type PartPickerHandle, type PickedPart } from "@/components/PartPicker";
 import { Badge, Button, Card, CardHeader, cx, Field, Input, inputClass, Kbd, Notice } from "@/components/ui";
+import { acceptDecimal, onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
+import { PhoneInput } from "@/lib/phone-input";
 import { calcBill } from "@/lib/billing-calc";
 import { GSTIN_RE, GST_STATES, rupees, rupees2 } from "@/lib/format";
 import { saveBill } from "../invoices/actions";
@@ -171,6 +173,7 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
                                 Paid ₹
                                 <input className={cx(inputClass, "h-7 w-20 px-2 text-right text-xs", !l.outsideCost && "border-bad")} inputMode="decimal"
                                   defaultValue={l.outsideCost ?? ""} placeholder="0" aria-label={`Price paid outside for ${l.part.name}`}
+                                  onKeyDown={onDecimalKeyDown} onInput={onDecimalInput}
                                   onChange={(e) => update(l.key, { outsideCost: Number(e.target.value) > 0 ? Number(e.target.value) : null })} />
                                 each
                               </label>
@@ -189,10 +192,12 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
                         </td>
                         <td className="px-2 py-3">
                           <input key={priceType} className={cx(inputClass, "h-9 w-24 text-right")} inputMode="decimal" defaultValue={l.rate}
+                            onKeyDown={onDecimalKeyDown} onInput={onDecimalInput}
                             onChange={(e) => update(l.key, { rate: Math.max(0, Number(e.target.value) || 0) })} aria-label="Rate" />
                         </td>
                         <td className="px-2 py-3">
                           <input className={cx(inputClass, "h-9 w-16 text-right")} inputMode="decimal" defaultValue={l.discountPct || ""} placeholder="0"
+                            onKeyDown={onDecimalKeyDown} onInput={onDecimalInput}
                             onChange={(e) => update(l.key, { discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} aria-label="Discount percent" />
                         </td>
                         <td className="px-2 py-3 pt-5 text-right text-ink-2">{l.part.gst_rate}%</td>
@@ -260,7 +265,7 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
             ) : (
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Amount received ₹">
-                  <Input inputMode="decimal" value={paidInput ?? String(paid)} onChange={(e) => setPaidInput(e.target.value.replace(/[^\d.]/g, ""))} />
+                  <Input inputMode="decimal" value={paidInput ?? String(paid)} onChange={(e) => setPaidInput(acceptDecimal(e.target.value, paidInput ?? String(paid)))} onKeyDown={onDecimalKeyDown} />
                 </Field>
                 <div className="flex flex-col justify-end pb-2 text-right text-sm">
                   {paid < bill.total ? (
@@ -365,7 +370,7 @@ function CustomerCard({ customer, setCustomer, gstinBad }: { customer: Customer;
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Phone">
-            <Input inputMode="tel" value={customer.phone} onChange={(e) => { setCustomer({ ...customer, phone: e.target.value }); setQ(e.target.value); }} />
+            <PhoneInput value={customer.phone} onChange={(digits) => { setCustomer({ ...customer, phone: digits }); setQ(digits); }} />
           </Field>
           <Field label="GSTIN" error={gstinBad ? "Check the GSTIN" : undefined}>
             <Input className="font-mono uppercase" maxLength={15} value={customer.gstin} onChange={(e) => setCustomer({ ...customer, gstin: e.target.value.toUpperCase() })} />

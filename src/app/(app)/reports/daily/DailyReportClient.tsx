@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import React, { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, CardHeader, Field, Input, Notice } from "@/components/ui";
+import Link from "next/link";
 import { rupees2 } from "@/lib/format";
 import type { DailyReport } from "@/lib/daily-report";
 import { saveOpeningBalance } from "./actions";
+import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 
 export function DateNav({ date, today }: { date: string; today: string }) {
   const router = useRouter();
@@ -50,6 +52,7 @@ export function DailyReportClient({ report, pdfUrl }: { report: DailyReport; pdf
   };
 
   const sections = [...new Set(report.rows.map((r) => r.section))];
+  const openFloats = report.openFloats ?? [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -60,7 +63,8 @@ export function DailyReportClient({ report, pdfUrl }: { report: DailyReport; pdf
             <Input
               inputMode="decimal"
               value={openingInput}
-              onChange={(e) => { setOpeningInput(e.target.value.replace(/[^\d.]/g, "")); setSaved(false); }}
+              onChange={(e) => { setOpeningInput(acceptDecimal(e.target.value, openingInput)); setSaved(false); }}
+              onKeyDown={onDecimalKeyDown}
               placeholder="0.00"
             />
           </Field>
@@ -71,6 +75,21 @@ export function DailyReportClient({ report, pdfUrl }: { report: DailyReport; pdf
           {error ? <Notice tone="bad">{error}</Notice> : null}
         </div>
       </Card>
+
+      {openFloats.length > 0 && (
+        <div className="rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-sm">
+          <p className="font-semibold text-warn mb-1">⚠️ Open floats — not yet returned</p>
+          <div className="space-y-1">
+            {openFloats.map((f) => (
+              <div key={f.id} className="flex justify-between text-ink-2">
+                <span>{f.given_by} <span className="text-ink-3">(since {f.float_date})</span></span>
+                <span className="font-semibold">₹{f.balance.toLocaleString("en-IN")}</span>
+              </div>
+            ))}
+          </div>
+          <Link href="/floats" className="mt-2 inline-block text-xs font-semibold text-warn hover:underline">Manage floats →</Link>
+        </div>
+      )}
 
       <Card>
         <CardHeader
@@ -117,8 +136,8 @@ export function DailyReportClient({ report, pdfUrl }: { report: DailyReport; pdf
               </tr>
 
               {sections.map((section) => (
-                <>
-                  <tr key={`sec-${section}`} className="bg-surface-2">
+                <React.Fragment key={section}>
+                  <tr className="bg-surface-2">
                     <td colSpan={4} className="px-4 py-1.5 text-[11px] font-semibold tracking-wider text-ink-3 uppercase">{section}</td>
                   </tr>
                   {report.rows.filter((r) => r.section === section).map((r) => (
@@ -129,7 +148,7 @@ export function DailyReportClient({ report, pdfUrl }: { report: DailyReport; pdf
                       <td className="px-4 py-2.5 text-right text-good">{r.credit ? fmt(r.credit) : "—"}</td>
                     </tr>
                   ))}
-                </>
+                </React.Fragment>
               ))}
 
               {report.rows.length === 0 ? (

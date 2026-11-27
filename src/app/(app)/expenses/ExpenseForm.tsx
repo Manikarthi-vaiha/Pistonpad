@@ -9,6 +9,7 @@ import { DatePicker } from "@/components/DatePicker";
 import { BUSINESSES, EXPENSE_CATEGORIES, EXPENSE_MODES } from "@/lib/expenses";
 import { isoDate } from "@/lib/format";
 import { addExpense, createCategoryAction, deleteExpense, renameCategoryAction, type ExpenseState } from "./actions";
+import { onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
 
 const ICONS: Record<string, React.ElementType> = {
   Rent: Home,
@@ -42,7 +43,7 @@ export function ExpenseForm({ usedCategories, customCategories = [], business: i
             <span className="text-[13px] font-medium text-ink-2">Date</span>
             <DatePicker name="date" defaultValue={isoDate()} max={isoDate()} ariaLabel="Expense date" />
           </div>
-          <Field label="Amount ₹"><Input name="amount" inputMode="decimal" placeholder="0" required autoFocus /></Field>
+          <Field label="Amount ₹"><Input name="amount" inputMode="decimal" placeholder="0" required autoFocus onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
         </div>
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-[13px] font-medium text-ink-2">For which business</legend>

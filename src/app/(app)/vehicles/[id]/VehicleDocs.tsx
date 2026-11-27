@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useMemo, useState, useTransition } from "react";
-import { Ban, Check, CheckCircle2, FileDown, Info, Loader2, MessageCircle, Printer, Share2, Trash2 } from "lucide-react";
+import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Plus, Printer, Share2, Trash2, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button, ConfirmDialog, cx, Field, Input, Notice, Select } from "@/components/ui";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
@@ -10,6 +10,8 @@ import type { Financier } from "@/lib/financiers";
 import type { DueNote } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
 import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, markDueReceivedAction, type VehicleState } from "../actions";
+import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
+import { PhoneInput } from "@/lib/phone-input";
 
 /** Tap to tick the papers handed over (sale) or received (purchase). Starts with the papers the shop holds. */
 export function PapersPicker({ initial, label }: { initial: string[]; label: string }) {
@@ -64,9 +66,7 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
   const [docChargeInput, setDocChargeInput] = useState("");
   const [processingFeeInput, setProcessingFeeInput] = useState("");
   const [interestRate, setInterestRate] = useState("");
-  const [rateType, setRateType] = useState<"reducing" | "flat">("reducing");
   const [roundTo, setRoundTo] = useState("0");
-  const [showRateInfo, setShowRateInfo] = useState(false);
 
   const selectedFin = useMemo(() => financiers.find((f) => String(f.id) === finId), [financiers, finId]);
   const price = salePrice ?? 0;
@@ -91,11 +91,10 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
         setProcessingFeeInput("");
       }
       setInterestRate(fin.interest_rate != null ? String(fin.interest_rate) : "");
-      setRateType(fin.rate_type === "flat" ? "flat" : "reducing");
       setRoundTo(String(fin.round_to ?? 0));
     } else {
       setDocChargeInput(""); setProcessingFeeInput("");
-      setInterestRate(""); setRateType("reducing"); setRoundTo("0");
+      setInterestRate(""); setRoundTo("0");
     }
   };
 
@@ -104,18 +103,11 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
     const rate = parseFloat(interestRate);
     if (!rate) return null;
     const n = parseInt(tenure);
-    let e: number;
-    if (rateType === "flat") {
-      e = (totalLoan + totalLoan * rate / 100 * n / 12) / n;
-    } else {
-      const r = rate / 100 / 12;
-      if (r === 0) e = totalLoan / n;
-      else e = (totalLoan * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-    }
+    let e = (totalLoan + totalLoan * rate / 100 * n) / n;
     const rt = parseInt(roundTo) || 0;
     if (rt > 0) e = Math.ceil(e / rt) * rt;
     return Math.round(e);
-  }, [totalLoan, interestRate, rateType, roundTo, tenure]);
+  }, [totalLoan, interestRate, roundTo, tenure]);
 
   const fmt = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -136,107 +128,25 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
         )}
         {finId && <input type="hidden" name="buyerFinanceName" value={selectedFin?.name ?? ""} />}
         <Field label="Down payment ₹" hint={remainingLoan != null ? `Remaining loan: ₹${remainingLoan.toLocaleString("en-IN")}` : price > 0 ? "Enter down payment" : undefined}>
-          <Input name="buyerDownPayment" inputMode="decimal" value={downPayment} onChange={(e) => setDownPayment(e.target.value)}
+          <Input name="buyerDownPayment" inputMode="decimal" value={downPayment} onChange={(e) => setDownPayment(acceptDecimal(e.target.value, downPayment))} onKeyDown={onDecimalKeyDown}
             placeholder={price > 0 ? `e.g. ${Math.round(price * 0.3).toLocaleString("en-IN")}` : "0"} />
         </Field>
         <Field label="Tenure (months)" hint={emi ? `EMI ≈ ₹${emi.toLocaleString("en-IN")}/month` : undefined}>
           <Input name="buyerTenureMonths" type="number" inputMode="numeric" min="1" max="360"
             value={tenure} onChange={(e) => setTenure(e.target.value)} required placeholder="e.g. 24" />
         </Field>
-        <Field label="Interest rate (%)" hint="Annual rate for EMI calculation">
+        <Field label="Interest rate (%)" hint="Per month flat rate" className="col-span-2">
           <Input name="buyerInterestRate" inputMode="decimal" value={interestRate}
-            onChange={(e) => setInterestRate(e.target.value)} placeholder="e.g. 18" />
+            onChange={(e) => setInterestRate(acceptDecimal(e.target.value, interestRate))} onKeyDown={onDecimalKeyDown} placeholder="e.g. 2" />
         </Field>
-        <Field label={
-          <span className="flex items-center gap-1.5">
-            Rate type
-            <button type="button" onClick={() => setShowRateInfo((v) => !v)}
-              className="text-ink-3 hover:text-primary transition-colors" aria-label="What is rate type?">
-              <Info className="h-3.5 w-3.5" />
-            </button>
-          </span>
-        }>
-          <Select name="buyerRateType" value={rateType} onChange={(e) => setRateType(e.target.value as "reducing" | "flat")}>
-            <option value="reducing">Reducing balance</option>
-            <option value="flat">Flat rate</option>
-          </Select>
-        </Field>
-        {showRateInfo && (() => {
-          const hasData = !!(totalLoan && interestRate && tenure);
-          const n = hasData ? parseInt(tenure) : 0;
-          const annualRate = hasData ? parseFloat(interestRate) : 0;
-          const L = totalLoan ?? 0;
-
-          // Flat rate calculation
-          const totalInterestFlat = hasData ? L * (annualRate / 100) * (n / 12) : 0;
-          const flatEmi = hasData ? Math.round((L + totalInterestFlat) / n) : 0;
-
-          // Reducing balance calculation
-          const r = hasData ? annualRate / 100 / 12 : 0;
-          const redEmi = hasData
-            ? (r === 0 ? Math.round(L / n) : Math.round((L * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1)))
-            : 0;
-
-          const fmt = (v: number) => "₹" + Math.round(v).toLocaleString("en-IN");
-
-          return (
-            <div className="col-span-2 rounded-lg border border-info/30 bg-info-soft/60 p-3 text-[12.5px] leading-relaxed text-ink-2 space-y-3">
-              <p className="font-semibold text-ink">How EMI is calculated</p>
-
-              {/* Flat rate */}
-              <div className="space-y-1">
-                <p className="font-medium text-ink">Flat rate <span className="font-normal text-ink-3">— local/private financiers</span></p>
-                <p className="text-ink-3">Interest is charged on the <b>full original loan</b> for the entire tenure, regardless of repayments.</p>
-                <div className="rounded bg-surface/70 px-2.5 py-2 font-mono text-[11.5px] text-ink-2 space-y-0.5">
-                  <p>Total interest = Loan × Rate% × (Tenure ÷ 12)</p>
-                  <p>EMI = (Loan + Total interest) ÷ Tenure</p>
-                  {hasData && (
-                    <>
-                      <p className="mt-1 border-t border-line-2 pt-1 text-ink-3">
-                        Total interest = {fmt(L)} × {annualRate}% × ({n} ÷ 12) = {fmt(totalInterestFlat)}
-                      </p>
-                      <p className="text-ink-3">EMI = ({fmt(L)} + {fmt(totalInterestFlat)}) ÷ {n} = <span className="font-semibold text-ink">{fmt(flatEmi)}/mo</span></p>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Reducing balance */}
-              <div className="space-y-1">
-                <p className="font-medium text-ink">Reducing balance <span className="font-normal text-ink-3">— banks &amp; NBFCs</span></p>
-                <p className="text-ink-3">Interest is recalculated each month on the <b>remaining principal</b> — so you pay less interest overall.</p>
-                <div className="rounded bg-surface/70 px-2.5 py-2 font-mono text-[11.5px] text-ink-2 space-y-0.5">
-                  <p>r = Annual rate ÷ 12 ÷ 100</p>
-                  <p>EMI = Loan × r × (1+r)^n ÷ ((1+r)^n − 1)</p>
-                  {hasData && (
-                    <>
-                      <p className="mt-1 border-t border-line-2 pt-1 text-ink-3">
-                        r = {annualRate}% ÷ 12 ÷ 100 = {(r).toFixed(6)}
-                      </p>
-                      <p className="text-ink-3">EMI = {fmt(L)} × {r.toFixed(6)} × (1+r)^{n} ÷ … = <span className="font-semibold text-ink">{fmt(redEmi)}/mo</span></p>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {hasData ? (
-                <div className="flex items-center justify-between border-t border-info/20 pt-2">
-                  <span className="text-ink-3">Loan {fmt(L)} · {annualRate}% · {n} months</span>
-                  <span className="text-ink-3">Flat saves <span className="font-medium text-ink">{fmt(Math.abs(flatEmi - redEmi))}/mo</span> {flatEmi > redEmi ? "more" : "less"} vs reducing</span>
-                </div>
-              ) : (
-                <p className="border-t border-info/20 pt-2 text-ink-3">Enter loan amount, interest rate and tenure above to see a worked example.</p>
-              )}
-            </div>
-          );
-        })()}
+        <input type="hidden" name="buyerRateType" value="flat" />
         <Field label="Documentation charge ₹" hint="Flat fee — edit if needed">
           <Input name="buyerDocCharge" inputMode="decimal" value={docChargeInput}
-            onChange={(e) => setDocChargeInput(e.target.value)} placeholder="0" />
+            onChange={(e) => setDocChargeInput(acceptDecimal(e.target.value, docChargeInput))} onKeyDown={onDecimalKeyDown} placeholder="0" />
         </Field>
         <Field label="Processing fee ₹" hint="Flat amount — edit if needed">
           <Input name="buyerProcessingFee" inputMode="decimal" value={processingFeeInput}
-            onChange={(e) => setProcessingFeeInput(e.target.value)} placeholder="0" />
+            onChange={(e) => setProcessingFeeInput(acceptDecimal(e.target.value, processingFeeInput))} onKeyDown={onDecimalKeyDown} placeholder="0" />
         </Field>
         <Field label="Round EMI to nearest ₹" hint="0 = no rounding. E.g. 100 → ₹3,247 becomes ₹3,300">
           <Input name="buyerRoundTo" inputMode="numeric" value={roundTo}
@@ -274,6 +184,67 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
 
       {/* Hidden input carries the calculated EMI to the server */}
       {emi && <input type="hidden" name="buyerEmiAmount" value={String(emi)} />}
+    </div>
+  );
+}
+
+const SPLIT_MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Card", "Finance", "Other"];
+
+
+/** Multi-row payment breakdown widget. Submits as payMode[] and payAmount[] arrays. */
+export function PaymentSplitsInput({ balance, initialMode = "Cash", onModeChange }: { balance: number; initialMode?: string; onModeChange?: (mode: string) => void }) {
+  const fmt = (v: number) => "₹" + v.toLocaleString("en-IN");
+  const startMode = SPLIT_MODES.includes(initialMode) ? initialMode : "Cash";
+  const [splits, setSplits] = useState([{ mode: startMode, amount: balance > 0 ? String(balance) : "" }]);
+
+  useEffect(() => {
+    setSplits(prev => {
+      if (prev.length !== 1) return prev;
+      return [{ ...prev[0], amount: balance > 0 ? String(balance) : prev[0].amount }];
+    });
+  }, [balance]);
+
+  const total = splits.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+  const valid = balance <= 0 || Math.abs(total - balance) <= 1;
+
+  const updateMode = (i: number, mode: string) => {
+    setSplits(prev => prev.map((r, j) => j === i ? { ...r, mode } : r));
+    onModeChange?.(mode);
+  };
+  const updateAmount = (i: number, amount: string) => setSplits(prev => {
+    const cur = prev[i]?.amount ?? "";
+    const next = acceptDecimal(amount, cur);
+    return prev.map((r, j) => j === i ? { ...r, amount: next } : r);
+  });
+  const addRow = () => setSplits(prev => [...prev, { mode: "Cash", amount: "" }]);
+  const removeRow = (i: number) => setSplits(prev => prev.filter((_, j) => j !== i));
+
+  return (
+    <div className="flex flex-col gap-2">
+      {splits.map((row, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Select name="payMode" value={row.mode} onChange={(e) => updateMode(i, e.target.value)}>
+            {SPLIT_MODES.map(m => <option key={m}>{m}</option>)}
+          </Select>
+          <Input name="payAmount" inputMode="decimal" value={row.amount}
+            onChange={(e) => updateAmount(i, e.target.value)} onKeyDown={onDecimalKeyDown} placeholder="₹ amount" />
+          {splits.length > 1 && (
+            <button type="button" onClick={() => removeRow(i)}
+              className="shrink-0 rounded-md p-1.5 text-ink-3 hover:bg-bad-soft hover:text-bad">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+      <button type="button" onClick={addRow}
+        className="flex items-center gap-1 self-start text-[13px] text-primary hover:underline">
+        <Plus className="h-3.5 w-3.5" /> Add payment method
+      </button>
+      {splits.length > 1 && balance > 0 && (
+        <div className={`rounded-lg px-3 py-2 text-[13px] ${valid ? "bg-good-soft/50 text-good" : "bg-bad-soft/50 text-bad"}`}>
+          Total: {fmt(total)} / {fmt(balance)} {valid ? "✓" : `(${fmt(Math.abs(total - balance))} ${total < balance ? "short" : "over"})`}
+        </div>
+      )}
     </div>
   );
 }
@@ -321,7 +292,7 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
             : <Select name="mode" defaultValue={defaults.mode || "Cash"}>{BIKE_PAYMENT_MODES.filter((m) => m !== "Finance").map((m) => <option key={m}>{m}</option>)}</Select>}
         </Field>
         <Field label={sale ? "Buyer name" : "Seller name (as on RC)"} className="col-span-2"><Input name="party" defaultValue={defaults.party} required /></Field>
-        <Field label={sale ? "Buyer phone" : "Seller phone"} className="col-span-2"><Input name="phone" type="tel" defaultValue={defaults.phone} /></Field>
+        <Field label={sale ? "Buyer phone" : "Seller phone"} className="col-span-2"><PhoneInput name="phone" defaultValue={defaults.phone} /></Field>
       </div>
       <DocFields who={sale ? "Buyer" : "Seller"} nowTime={nowTime} odometerKm={defaults.odometerKm} papers={defaults.papers}
         address={defaults.address} idProof={defaults.idProof} papersLabel={sale ? "Papers handed over" : "Papers received"} />

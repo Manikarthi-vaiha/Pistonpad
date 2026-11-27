@@ -12,6 +12,9 @@ import { CONDITIONS, DOC_CHECKLIST, FUELS, INSURANCE_TYPES, LOAN_IN_COST, LOAN_P
 import type { Catalog } from "@/lib/products";
 import type { Vehicle } from "@/lib/vehicles";
 import { saveVehicle, type VehicleState } from "./actions";
+import { acceptDecimal, onDecimalKeyDown, onDecimalInput, onIntegerKeyDown, onIntegerInput } from "@/lib/decimal-input";
+import { KmInput } from "@/lib/km-input";
+import { PhoneInput } from "@/lib/phone-input";
 
 const n = (v: number | null | undefined) => (v == null ? "" : String(v));
 
@@ -97,8 +100,8 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
           <Field label="Fuel">
             <Select name="fuel" defaultValue={initial?.fuel ?? "Petrol"}>{FUELS.map((x) => <option key={x}>{x}</option>)}</Select>
           </Field>
-          <Field label="Engine cc"><Input name="engineCc" inputMode="numeric" defaultValue={n(initial?.engine_cc)} placeholder="110" /></Field>
-          <Field label="Odometer (km)"><Input name="odometerKm" inputMode="numeric" defaultValue={n(initial?.odometer_km)} placeholder="24500" /></Field>
+          <Field label="Engine cc"><Input name="engineCc" inputMode="numeric" defaultValue={n(initial?.engine_cc)} placeholder="110" onKeyDown={onIntegerKeyDown} onInput={onIntegerInput} /></Field>
+          <Field label="Odometer"><KmInput name="odometerKm" defaultValue={n(initial?.odometer_km)} /></Field>
           <Field label="Chassis number" className="sm:col-span-2"><Input name="chassisNo" defaultValue={initial?.chassis_no} className="font-mono uppercase" /></Field>
           <Field label="Engine number" className="sm:col-span-2"><Input name="engineNo" defaultValue={initial?.engine_no} className="font-mono uppercase" /></Field>
         </div>
@@ -108,7 +111,7 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
         <CardHeader title="Owner" sub="As per the RC. Add earlier owners from the bike page after saving." />
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Current owner name" className="sm:col-span-2"><Input name="currentOwner" defaultValue={initial?.current_owner} /></Field>
-          <Field label="Owner phone"><Input name="ownerPhone" type="tel" inputMode="tel" defaultValue={initial?.owner_phone} /></Field>
+          <Field label="Owner phone"><PhoneInput name="ownerPhone" defaultValue={initial?.owner_phone ?? ""} /></Field>
           <Field label="Number of owners" hint="Owner serial no. on the RC"><Input name="ownerCount" inputMode="numeric" defaultValue={initial?.owner_count ?? 1} /></Field>
           <Field label="Owner address" className="sm:col-span-2 lg:col-span-4"><Input name="ownerAddress" defaultValue={initial?.owner_address} /></Field>
         </div>
@@ -142,7 +145,7 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
               {Object.entries(INSURANCE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
-          <Field label="IDV ₹" hint="Insured value on the policy"><Input name="insuranceIdv" inputMode="decimal" defaultValue={n(initial?.insurance_idv)} /></Field>
+          <Field label="IDV ₹" hint="Insured value on the policy"><Input name="insuranceIdv" inputMode="decimal" defaultValue={n(initial?.insurance_idv)} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
           <Field label="Insurance valid till"><DatePicker name="insuranceValidTill" defaultValue={initial?.insurance_valid_till ?? ""} ariaLabel="Insurance valid till" /></Field>
         </Section>
         <Section title="PUC">
@@ -182,8 +185,8 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
               <Field label="Financier / bank"><Input name="hypothecation" value={financier} onChange={(e) => setFinancier(e.target.value)} required placeholder="e.g. Shriram Finance" /></Field>
               <Field label="Branch"><Input name="loanBranch" defaultValue={initial?.loan_branch} placeholder="e.g. Tenkasi" /></Field>
               <Field label="Loan account no."><Input name="loanAccountNo" defaultValue={initial?.loan_account_no} className="font-mono uppercase" /></Field>
-              <Field label="Loan amount ₹"><Input name="loanAmount" inputMode="decimal" defaultValue={n(initial?.loan_amount)} /></Field>
-              <Field label="EMI ₹ / month"><Input name="loanEmi" inputMode="decimal" defaultValue={n(initial?.loan_emi)} /></Field>
+              <Field label="Loan amount ₹"><Input name="loanAmount" inputMode="decimal" defaultValue={n(initial?.loan_amount)} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
+              <Field label="EMI ₹ / month"><Input name="loanEmi" inputMode="decimal" defaultValue={n(initial?.loan_emi)} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
               <Field label="Tenure (months)"><Input name="loanTenureMonths" inputMode="numeric" defaultValue={n(initial?.loan_tenure_months)} placeholder="e.g. 24" /></Field>
               <Field label="Loan started"><DatePicker name="loanStart" defaultValue={initial?.loan_start ?? ""} max={today()} ariaLabel="Loan started" /></Field>
               <Field label="Loan ends"><DatePicker name="loanEnd" defaultValue={initial?.loan_end ?? ""} ariaLabel="Loan ends" /></Field>
@@ -191,7 +194,7 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
                 <Field label="EMIs still pending"><Input name="loanEmisPending" inputMode="numeric" defaultValue={n(initial?.loan_emis_pending)} /></Field>
               ) : null}
               <Field label={loanStatus === "active" ? "Amount to close the loan ₹" : "Closure amount paid ₹"} hint="Foreclosure / settlement amount">
-                <Input name="loanClosureAmount" inputMode="decimal" value={closure} onChange={(e) => onClosure(e.target.value)} />
+                <Input name="loanClosureAmount" inputMode="decimal" value={closure} onChange={(e) => onClosure(acceptDecimal(e.target.value, closure))} onKeyDown={onDecimalKeyDown} />
               </Field>
               <Field label={loanStatus === "active" ? "Who will pay it" : "Who paid it"} hint="Shop or buyer: added to the bike's cost">
                 <Select name="loanPaidBy" value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
@@ -224,20 +227,20 @@ export function VehicleForm({ catalog, initial, regNo }: { catalog: Catalog; ini
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
           {shopPays ? (
             <Field label="Agreed deal price ₹" hint="Total agreed with the seller, loan included">
-              <Input inputMode="decimal" value={deal} onChange={(e) => onDeal(e.target.value)} placeholder="e.g. 60000" />
+              <Input inputMode="decimal" value={deal} onChange={(e) => onDeal(acceptDecimal(e.target.value, deal))} onKeyDown={onDecimalKeyDown} placeholder="e.g. 60000" />
             </Field>
           ) : null}
           <Field label={shopPays ? "Paid to owner ₹" : "We bought for ₹"}
             hint={shopPays ? "Deal price − loan closure" : loanStatus !== "none" && paidBy === "owner" ? "Owner clears the loan; it's not our cost" : undefined}>
-            <Input name="purchasePrice" inputMode="decimal" value={buy} onChange={(e) => setBuy(e.target.value)} />
+            <Input name="purchasePrice" inputMode="decimal" value={buy} onChange={(e) => setBuy(acceptDecimal(e.target.value, buy))} onKeyDown={onDecimalKeyDown} />
           </Field>
           <Field label="Bought on"><DatePicker name="purchaseDate" defaultValue={initial?.purchase_date ?? (isNew ? today() : "")} max={today()} ariaLabel="Bought on" /></Field>
           <Field label="Bought from" className={shopPays ? "" : "sm:col-span-2"}><Input name="purchasedFrom" defaultValue={initial?.purchased_from} placeholder="Seller name / dealer" /></Field>
-          <Field label="Market price ₹" hint="What similar bikes sell for"><Input name="marketPrice" inputMode="decimal" value={market} onChange={(e) => setMarket(e.target.value)} /></Field>
+          <Field label="Market price ₹" hint="What similar bikes sell for"><Input name="marketPrice" inputMode="decimal" value={market} onChange={(e) => setMarket(acceptDecimal(e.target.value, market))} onKeyDown={onDecimalKeyDown} /></Field>
           <Field label="Our price ₹" hint={margin != null ? `${margin >= 0 ? "Margin" : "Loss"} ₹${Math.abs(margin).toLocaleString("en-IN")} on cost, before repairs` : "Price we ask"}>
-            <Input name="ourPrice" inputMode="decimal" value={ours} onChange={(e) => setOurs(e.target.value)} />
+            <Input name="ourPrice" inputMode="decimal" value={ours} onChange={(e) => setOurs(acceptDecimal(e.target.value, ours))} onKeyDown={onDecimalKeyDown} />
           </Field>
-          <Field label="Lowest price ₹" hint="Don't sell below this"><Input name="minPrice" inputMode="decimal" defaultValue={n(initial?.min_price)} /></Field>
+          <Field label="Lowest price ₹" hint="Don't sell below this"><Input name="minPrice" inputMode="decimal" defaultValue={n(initial?.min_price)} onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
           {shopPays ? (
             <div className="rounded-lg bg-surface-2 px-4 py-3 text-[13px] sm:col-span-2 lg:col-span-4">
               <p className="font-semibold">Total cost of the bike: ₹{totalCost.toLocaleString("en-IN")}</p>

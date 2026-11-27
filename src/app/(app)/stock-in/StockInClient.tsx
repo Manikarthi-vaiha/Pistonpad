@@ -8,6 +8,7 @@ import { DatePicker } from "@/components/DatePicker";
 import { Button, Card, CardHeader, cx, Field, Input, inputClass, Notice } from "@/components/ui";
 import { isoDate, rupees2 } from "@/lib/format";
 import { savePurchase } from "./actions";
+import { onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
 
 type Line = { part: PickedPart; qty: number; cost: number };
 
@@ -62,6 +63,7 @@ export function StockInClient({ suppliers, isOwner }: { suppliers: string[]; isO
                       <td className="px-2 py-3"><input className={cx(inputClass, "h-9 w-24")} inputMode="numeric" value={l.qty}
                         onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) } : x))} aria-label="Quantity received" /></td>
                       {isOwner ? <td className="px-2 py-3"><input className={cx(inputClass, "h-9 w-28")} inputMode="decimal" defaultValue={l.cost}
+                        onKeyDown={onDecimalKeyDown} onInput={onDecimalInput}
                         onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, cost: Number(e.target.value) || 0 } : x))} aria-label="Cost price" /></td> : null}
                       <td className="pr-3"><button onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="rounded-md p-1.5 text-ink-3 hover:bg-bad-soft hover:text-bad" aria-label="Remove"><Trash2 className="h-4 w-4" /></button></td>
                     </tr>

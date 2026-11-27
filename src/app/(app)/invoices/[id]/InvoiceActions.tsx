@@ -6,6 +6,7 @@ import { Ban, FileDown, IndianRupee, Loader2, MessageCircle, Printer, ReceiptInd
 import { Button, ConfirmDialog, Field, Input, LinkButton, Notice, Select } from "@/components/ui";
 import { rupees } from "@/lib/format";
 import { addPayment, deleteInvoicePermanently, voidInvoice } from "../actions";
+import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 
 export function InvoiceActions({ invoiceId, status, due, isOwner, isSuperAdmin, phone, shareText, pdfPath }: {
   invoiceId: number; status: string; due: number; isOwner: boolean; isSuperAdmin: boolean; phone: string; shareText: string; pdfPath: string;
@@ -99,7 +100,7 @@ export function InvoiceActions({ invoiceId, status, due, isOwner, isSuperAdmin, 
       {panel === "pay" ? (
         <form className="grid w-full max-w-xl grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-[1fr_1fr_1.4fr_auto] sm:items-end"
           onSubmit={(e) => { e.preventDefault(); run(() => addPayment(invoiceId, Number(amount), mode, note)); }}>
-          <Field label={`Amount (due ${rupees(due)})`}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
+          <Field label={`Amount (due ${rupees(due)})`}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(acceptDecimal(e.target.value, amount))} onKeyDown={onDecimalKeyDown} autoFocus /></Field>
           <Field label="Mode"><Select value={mode} onChange={(e) => setMode(e.target.value)}>{["Cash", "UPI", "Card", "Bank", "Cheque"].map((m) => <option key={m}>{m}</option>)}</Select></Field>
           <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="UPI ref, cheque no…" /></Field>
           <Button variant="primary" disabled={pending}>{pending ? "Saving…" : "Save"}</Button>

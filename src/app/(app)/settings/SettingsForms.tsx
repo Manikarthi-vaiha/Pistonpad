@@ -2,6 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { Badge, Button, cx, Field, Input, Notice, Select, Textarea } from "@/components/ui";
+import { PhoneInput } from "@/lib/phone-input";
 import { GST_STATES } from "@/lib/format";
 import type { Shop } from "@/lib/shop";
 import { addBrand, addCategory, addModels, addUser, changePassword, deleteUser, removeLogo, saveShop, setUserActive, toggleModel, uploadLogo, type SettingsState } from "./actions";
@@ -18,7 +19,7 @@ export function ShopForm({ shop }: { shop: Shop }) {
     <form action={action} className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
       <Field label="Shop name" className="sm:col-span-2"><Input name="shop_name" defaultValue={shop.shop_name} required /></Field>
       <Field label="Address" className="sm:col-span-2"><Textarea name="address" rows={2} defaultValue={shop.address} /></Field>
-      <Field label="Phone"><Input name="phone" defaultValue={shop.phone} /></Field>
+      <Field label="Phone"><PhoneInput name="phone" defaultValue={shop.phone} /></Field>
       <Field label="Email"><Input name="email" type="email" defaultValue={shop.email} /></Field>
       <Field label="GSTIN" hint="Your state is read from the first two digits"><Input name="gstin" defaultValue={shop.gstin} className="font-mono uppercase" maxLength={15} /></Field>
       <Field label="State (if no GSTIN)">

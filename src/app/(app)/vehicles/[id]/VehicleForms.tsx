@@ -11,10 +11,18 @@ import {
   type VehicleState,
 } from "../actions";
 import type { Financier } from "@/lib/financiers";
-import { EXCHANGE_BALANCE_MODES } from "@/lib/expenses";
-import { DocFields, PaymentModeSelect } from "./VehicleDocs";
+import { DocFields, FinanceSection, PaymentModeSelect, PaymentSplitsInput } from "./VehicleDocs";
+import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
+import { PhoneInput } from "@/lib/phone-input";
+import { KmInput } from "@/lib/km-input";
 
 type Action = (id: number, s: VehicleState, f: FormData) => Promise<VehicleState>;
+
+const onYearKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const nav = ["Backspace", "Delete", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"];
+  if (nav.includes(e.key) || /^\d$/.test(e.key)) return;
+  e.preventDefault();
+};
 
 /** A collapsible "+ Add …" form that resets itself after each successful save. */
 function AddForm({ vehicleId, action, label, children, submit }: {
@@ -74,7 +82,7 @@ export function EventForm({ vehicleId }: { vehicleId: number }) {
           <Field label="Date"><DatePicker name="date" defaultValue={isoDate()} max={isoDate()} ariaLabel="Date" /></Field>
           <Field label="Details" className="sm:col-span-2"><Input name="title" required placeholder="e.g. Engine oil, chain set and brake shoes changed" autoFocus /></Field>
           <Field label="Cost ₹" hint="Money we spent"><Input name="cost" inputMode="decimal" defaultValue="0" /></Field>
-          <Field label="Odometer (km)"><Input name="odometerKm" inputMode="numeric" /></Field>
+          <Field label="Odometer"><KmInput name="odometerKm" /></Field>
         </div>
       )}
     </AddForm>
@@ -88,7 +96,7 @@ export function OwnerForm({ vehicleId, nextNo }: { vehicleId: number; nextNo: nu
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[90px_1fr_1fr]">
           <Field label="Owner no."><Input name="ownerNo" inputMode="numeric" defaultValue={nextNo} /></Field>
           <Field label="Name"><Input name="name" required autoFocus /></Field>
-          <Field label="Phone"><Input name="phone" type="tel" /></Field>
+          <Field label="Phone"><PhoneInput name="phone" /></Field>
           <Field label="Owned from"><DatePicker name="fromDate" max={isoDate()} ariaLabel="Owned from" /></Field>
           <Field label="Owned till"><DatePicker name="toDate" max={isoDate()} ariaLabel="Owned till" /></Field>
           <Field label="Note"><Input name="note" placeholder="e.g. Used for office commute" /></Field>
@@ -108,6 +116,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
   const [price, setPrice] = useState(ourPrice != null ? String(ourPrice) : "");
   const [mode, setMode] = useState("Cash");
   const [exValue, setExValue] = useState("");
+  const [exBalanceMode, setExBalanceMode] = useState("Cash");
   const [paidNow, setPaidNow] = useState("");
   const below = minPrice != null && Number(price) > 0 && Number(price) < minPrice;
   const salePrice = parseFloat(price) || undefined;
@@ -116,8 +125,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
   const isFinance = mode === "Finance";
   const isPayLater = mode === "Pay Later";
   const exNum = isExchange ? (parseFloat(exValue) || 0) : 0;
-  const effectiveSale = numPrice - exNum;
-  const profit = totalCost > 0 && numPrice > 0 ? effectiveSale - totalCost : null;
+  const profit = totalCost > 0 && numPrice > 0 ? numPrice - totalCost : null;
   const paidNowNum = parseFloat(paidNow) || 0;
   const dueNum = isPayLater ? numPrice : (paidNowNum > 0 && paidNowNum < numPrice ? numPrice - paidNowNum : 0);
   const showPartial = !isExchange && !isFinance && !isPayLater;
@@ -126,7 +134,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
     <form action={run} className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3">
         <Field label={buyerLoan?.amount ? "Sold for ₹ (incl. loan)" : "Sold for ₹"} error={below ? `Below the lowest price ₹${(minPrice ?? 0).toLocaleString("en-IN")}` : undefined}>
-          <Input name="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} required />
+          <Input name="price" inputMode="decimal" value={price} onChange={(e) => setPrice(acceptDecimal(e.target.value, price))} onKeyDown={onDecimalKeyDown} required />
         </Field>
         <Field label="Date"><DatePicker name="date" defaultValue={isoDate()} max={isoDate()} ariaLabel="Sale date" /></Field>
         {totalCost > 0 && (
@@ -150,11 +158,16 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
             </dl>
           </div>
         )}
-        <Field label="Buyer name"><Input name="buyer" required /></Field>
-        <Field label="Buyer phone"><Input name="phone" type="tel" /></Field>
+        <Field label="Buyer name"><Input name="buyer" required maxLength={40} /></Field>
+        <Field label="Buyer phone"><PhoneInput name="phone" /></Field>
         <Field label="Paid by" hint="Exchange = customer gives their old bike as part-payment" className="col-span-2">
           <PaymentModeSelect defaultValue="Cash" financiers={financiers} salePrice={salePrice} onModeChange={setMode} />
         </Field>
+        {showPartial && numPrice > 0 && (
+          <div className="col-span-2">
+            <PaymentSplitsInput key={mode} balance={numPrice} initialMode={mode} />
+          </div>
+        )}
         {isExchange && (
           <div className="col-span-2 rounded-lg border border-info/30 bg-info-soft/40 p-3 space-y-3">
             <p className="text-[12px] font-semibold text-ink-2">Exchange bike details</p>
@@ -164,9 +177,9 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
               </Field>
               <Field label="Make"><Input name="exchangeMake" placeholder="Honda" /></Field>
               <Field label="Model"><Input name="exchangeModel" placeholder="Activa 6G" /></Field>
-              <Field label="Year"><Input name="exchangeYear" inputMode="numeric" placeholder="2020" /></Field>
+              <Field label="Year"><Input name="exchangeYear" inputMode="numeric" placeholder="2020" maxLength={4} onKeyDown={onYearKeyDown} onInput={(e) => { const el = e.currentTarget; el.value = el.value.replace(/\D/g, "").slice(0, 4); }} /></Field>
               <Field label="Exchange value ₹" hint="What we are paying for their bike">
-                <Input name="exchangeValue" inputMode="decimal" value={exValue} onChange={(e) => setExValue(e.target.value)} required={isExchange} />
+                <Input name="exchangeValue" inputMode="decimal" value={exValue} onChange={(e) => setExValue(acceptDecimal(e.target.value, exValue))} onKeyDown={onDecimalKeyDown} required={isExchange} />
               </Field>
             </div>
             {numPrice > 0 && exNum > 0 && (
@@ -176,10 +189,11 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
               </div>
             )}
             <Field label="Balance paid by">
-              <Select name="exchangeBalanceMode" defaultValue="Cash">
-                {EXCHANGE_BALANCE_MODES.map((m) => <option key={m}>{m}</option>)}
-              </Select>
+              <PaymentSplitsInput balance={Math.max(0, numPrice - exNum)} onModeChange={setExBalanceMode} />
             </Field>
+            {exBalanceMode === "Finance" && (
+              <FinanceSection financiers={financiers} salePrice={Math.max(0, numPrice - exNum)} />
+            )}
           </div>
         )}
         {isPayLater && numPrice > 0 && (
@@ -197,7 +211,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
           <div className="col-span-2 space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Amount paid now ₹" hint="Leave blank if full amount received">
-                <Input name="amountPaidNow" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={fmt(numPrice)} />
+                <Input name="amountPaidNow" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(acceptDecimal(e.target.value, paidNow))} onKeyDown={onDecimalKeyDown} placeholder={fmt(numPrice)} />
               </Field>
               {dueNum > 0 && (
                 <Field label="Balance due by">
@@ -315,7 +329,7 @@ function PartWorkFields({ status }: { status: string }) {
         <>
           <Field label="Done on"><DatePicker name="changedOn" defaultValue={isoDate()} max={isoDate()} ariaLabel="Done on" /></Field>
           <Field label="Cost ₹" hint="Added to the bike's total cost"><Input name="cost" inputMode="decimal" defaultValue="0" /></Field>
-          <Field label="Odometer (km)"><Input name="odometerKm" inputMode="numeric" /></Field>
+          <Field label="Odometer"><KmInput name="odometerKm" /></Field>
         </>
       ) : null}
       {status !== "damaged" ? <Field label="Warranty till" hint="Battery, tyres, etc."><DatePicker name="warrantyTill" ariaLabel="Warranty till" /></Field> : null}
