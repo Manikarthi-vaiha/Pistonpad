@@ -44,7 +44,7 @@ export async function saveDailyOpening(date: string, branchId: number, opening: 
 export async function getDailyReport(date: string, branchId: number): Promise<DailyReport> {
   const bf = sql`and branch_id = ${branchId}`;
 
-  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
+  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
     getDailyOpening(date, branchId),
 
     // Spare parts: new invoices billed today, grouped by payment mode (excludes Pay Later)
@@ -70,13 +70,25 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join invoices i on i.id = p.invoice_id
       where p.paid_on::date = ${date}::date and i.invoice_date < ${date}::date and i.branch_id = ${branchId}`,
 
-    // Bike sales and purchases on this date (join vehicles to filter by branch)
+    // Bike sales and purchases on this date — use amount_paid_now when set (partial payment),
+    // fall back to price for full-payment sales where amount_paid_now is null.
     sql<{ kind: string; mode: string; total: number }[]>`
-      select d.kind, d.payment_mode as mode, coalesce(sum(d.price), 0) as total
+      select d.kind, d.payment_mode as mode,
+        coalesce(sum(coalesce(d.amount_paid_now, d.price)), 0) as total
       from vehicle_invoices d
       join vehicles v on v.id = d.vehicle_id
       where d.doc_date = ${date}::date and d.status = 'issued' and v.branch_id = ${branchId}
       group by d.kind, d.payment_mode order by d.kind, total desc`,
+
+    // Bike sale balances collected today (due_received_on set today)
+    sql<{ mode: string; total: number }[]>`
+      select coalesce(nullif(d.payment_mode, ''), 'Cash') as mode,
+        coalesce(sum(d.due_amount), 0) as total
+      from vehicle_invoices d
+      join vehicles v on v.id = d.vehicle_id
+      where d.due_received_on = ${date}::date and d.kind = 'sale'
+        and d.status = 'issued' and v.branch_id = ${branchId}
+      group by d.payment_mode order by total desc`,
 
     // Expenses paid today
     sql<{ category: string; total: number }[]>`
@@ -123,7 +135,7 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
     rows.push({ no: no++, label: "Due collected (credit sales)", section: "Spare parts collections", debit: 0, credit: Number(creditCollections[0].total) });
   }
 
-  // Bike sales (credit) and purchases (debit)
+  // Bike sales (credit) and purchases (debit) — only the amount actually received today
   for (const r of bikeActivity) {
     if (Number(r.total) > 0) {
       if (r.kind === "sale") {
@@ -131,6 +143,13 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       } else {
         rows.push({ no: no++, label: `Bike purchased — ${r.mode}`, section: "Bike sales & purchases", debit: Number(r.total), credit: 0 });
       }
+    }
+  }
+
+  // Bike sale balance collected today (due marked as received)
+  for (const r of bikeDueCollections) {
+    if (Number(r.total) > 0) {
+      rows.push({ no: no++, label: `Bike sale balance collected — ${r.mode}`, section: "Bike sales & purchases", debit: 0, credit: Number(r.total) });
     }
   }
 
