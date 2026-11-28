@@ -8,7 +8,7 @@ import { Button, Card, CardHeader, cx, Field, Input, Notice, Select } from "@/co
 import { DatePicker } from "@/components/DatePicker";
 import { BUSINESSES, EXPENSE_CATEGORIES, EXPENSE_MODES } from "@/lib/expenses";
 import { isoDate } from "@/lib/format";
-import { addExpense, createCategoryAction, deleteExpense, renameCategoryAction, type ExpenseState } from "./actions";
+import { addExpense, createCategoryAction, deleteExpense, renameCategoryAction, updateExpense, type ExpenseState } from "./actions";
 import { onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
 
 const ICONS: Record<string, React.ElementType> = {
@@ -234,6 +234,76 @@ function CategoryPicker({ categories: initialCategories, customSet: initialCusto
         </button>
       )}
     </fieldset>
+  );
+}
+
+type ExpRow = { id: number; expense_date: string; category: string; amount: number; payment_mode: string; paid_to: string; note: string; business: string };
+
+export function EditExpense({ row, categories }: { row: ExpRow; categories: string[] }) {
+  const [open, setOpen] = useState(false);
+  const [state, action, pending] = useActionState<ExpenseState, FormData>(updateExpense.bind(null, row.id), {});
+  const [business, setBusiness] = useState(row.business);
+
+  useEffect(() => { if (state.ok) setOpen(false); }, [state.ok]);
+
+  const allCats = [...new Set([row.category, ...categories, ...EXPENSE_CATEGORIES])].sort((a, b) => Number(a === "Other") - Number(b === "Other"));
+
+  return (
+    <>
+      <button onClick={() => setOpen(true)} className="rounded-md p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Edit expense">
+        <Pencil className="h-4 w-4" />
+      </button>
+      {open ? (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setOpen(false)} />
+          <div className="fixed inset-x-4 top-1/2 z-50 mx-auto max-w-sm -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <span className="text-sm font-semibold">Edit expense</span>
+              <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-1 text-ink-3 hover:text-ink"><X className="h-4 w-4" /></button>
+            </div>
+            <form key={state.key ?? "edit"} action={action} className="flex flex-col gap-3">
+              <input type="hidden" name="business" value={business} />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[13px] font-medium text-ink-2">Date</span>
+                  <DatePicker name="date" defaultValue={row.expense_date} max={isoDate()} ariaLabel="Expense date" />
+                </div>
+                <Field label="Amount ₹"><Input name="amount" inputMode="decimal" defaultValue={String(row.amount)} required onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} /></Field>
+              </div>
+              <fieldset className="flex flex-col gap-1.5">
+                <legend className="mb-1.5 text-[13px] font-medium text-ink-2">Business</legend>
+                <div role="radiogroup" className="grid grid-cols-3 gap-1.5">
+                  {Object.entries(BUSINESSES).map(([k, b]) => (
+                    <button key={k} type="button" role="radio" aria-checked={business === k} onClick={() => setBusiness(k)}
+                      className={cx("rounded-lg border px-2 py-1.5 text-[13px] font-semibold transition-colors",
+                        business === k ? "border-primary bg-primary-soft text-primary" : "border-line bg-surface text-ink-2 hover:border-line-2 hover:text-ink")}>
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <Field label="Category">
+                <Select name="category" defaultValue={row.category}>
+                  {allCats.map((c) => <option key={c} value={c}>{c}</option>)}
+                </Select>
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Paid by">
+                  <Select name="mode" defaultValue={row.payment_mode}>{EXPENSE_MODES.map((m) => <option key={m}>{m}</option>)}</Select>
+                </Field>
+                <Field label="Paid to"><Input name="paidTo" defaultValue={row.paid_to} /></Field>
+              </div>
+              <Field label="Note"><Input name="note" defaultValue={row.note} /></Field>
+              {state.error ? <Notice tone="bad">{state.error}</Notice> : null}
+              <div className="flex gap-2">
+                <Button variant="primary" size="sm" disabled={pending} className="flex-1">{pending ? "Saving…" : "Save changes"}</Button>
+                <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+              </div>
+            </form>
+          </div>
+        </>
+      ) : null}
+    </>
   );
 }
 

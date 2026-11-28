@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { BUSINESSES } from "@/lib/expenses";
 import { dateLabel, isoDate, rupees } from "@/lib/format";
-import { DeleteExpense, ExpenseForm } from "./ExpenseForm";
+import { DeleteExpense, EditExpense, ExpenseForm } from "./ExpenseForm";
 
 export const metadata: Metadata = { title: "Expenses" };
 
@@ -22,7 +22,8 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/expense
   const to = ok(sp.to) ? sp.to : isoDate(now);
   const cat = typeof sp.category === "string" ? sp.category : "";
   const biz = typeof sp.business === "string" && sp.business in BUSINESSES ? sp.business : "";
-  const filter = sql`${cat ? sql`and e.category = ${cat}` : sql``} ${biz ? sql`and e.business = ${biz}` : sql``}`;
+  const branchFilter = user.branchId != null ? sql`and e.branch_id = ${user.branchId}` : sql``;
+  const filter = sql`${branchFilter} ${cat ? sql`and e.category = ${cat}` : sql``} ${biz ? sql`and e.business = ${biz}` : sql``}`;
   const qs = (patch: Record<string, string>) => {
     const p = new URLSearchParams({ from, to, ...(cat ? { category: cat } : {}), ...(biz ? { business: biz } : {}), ...patch });
     for (const [k, v] of [...p]) if (!v) p.delete(k);
@@ -115,10 +116,11 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/expense
             <CardHeader title={`${biz ? `${BUSINESSES[biz].label} · ` : ""}${cat ? `${cat} expenses` : "All expenses"}`} />
             {rows.length ? (
               <Table>
-                <thead><tr><th className={th}>Date</th><th className={th}>Category</th><th className={th}>Business</th><th className={th}>Details</th><th className={th}>Paid by</th><th className={`${th} text-right`}>Amount</th>{owner ? <th className={th} /> : null}</tr></thead>
+                <thead><tr><th className={`${th} w-10 text-right`}>#</th><th className={th}>Date</th><th className={th}>Category</th><th className={th}>Business</th><th className={th}>Details</th><th className={th}>Paid by</th><th className={`${th} text-right`}>Amount</th>{owner ? <th className={th} /> : null}</tr></thead>
                 <tbody>
-                  {rows.map((r) => (
+                  {rows.map((r, i) => (
                     <tr key={r.id} className="hover:bg-surface-2">
+                      <td className={`${td} num w-10 text-right text-ink-3`}>{rows.length - i}</td>
                       <td className={`${td} whitespace-nowrap`}>{dateLabel(r.expense_date)}</td>
                       <td className={td}>{r.category}</td>
                       <td className={td}><Badge tone={r.business === "vehicles" ? "info" : r.business === "shared" ? "neutral" : "primary"}>{BUSINESSES[r.business]?.short ?? r.business}</Badge></td>
@@ -128,7 +130,7 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/expense
                       </td>
                       <td className={td}>{r.payment_mode}</td>
                       <td className={`${td} text-right font-semibold`}>{rupees(r.amount)}</td>
-                      {owner ? <td className={`${td} w-10`}><DeleteExpense id={r.id} /></td> : null}
+                      {owner ? <td className={`${td} w-20`}><span className="flex items-center gap-0.5"><EditExpense row={r} categories={recentCats.map((c) => c.category)} /><DeleteExpense id={r.id} /></span></td> : null}
                     </tr>
                   ))}
                 </tbody>

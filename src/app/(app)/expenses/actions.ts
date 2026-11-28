@@ -28,13 +28,29 @@ export async function addExpense(_: ExpenseState, f: FormData): Promise<ExpenseS
   if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the expense details." };
   const d = r.data;
   if (d.date > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)) return { error: "The date can't be in the future." };
-  await sql`insert into expenses (expense_date, category, amount, payment_mode, paid_to, note, user_id, business)
-            values (${d.date}, ${d.category}, ${d.amount}, ${d.mode || "Cash"}, ${d.paidTo}, ${d.note}, ${user.uid}, ${d.business})`;
+  await sql`insert into expenses (expense_date, category, amount, payment_mode, paid_to, note, user_id, business, branch_id)
+            values (${d.date}, ${d.category}, ${d.amount}, ${d.mode || "Cash"}, ${d.paidTo}, ${d.note}, ${user.uid}, ${d.business}, ${user.branchId ?? 1})`;
   audit("expense", "create", `Added ₹${d.amount.toLocaleString("en-IN")} expense: ${d.category} (${BUSINESSES[d.business].label})`,
     { userId: user.uid, userName: user.name });
   revalidatePath("/expenses");
   revalidatePath("/");
   return { ok: `Saved ₹${d.amount.toLocaleString("en-IN")} for ${d.category} (${BUSINESSES[d.business].label}).`, key: Date.now(), business: d.business };
+}
+
+export async function updateExpense(id: number, _: ExpenseState, f: FormData): Promise<ExpenseState> {
+  const user = await requireUser("owner");
+  const r = expense.safeParse({
+    date: f.get("date"), category: f.get("category"), amount: String(f.get("amount") ?? "").replace(/[₹,\s]/g, ""),
+    mode: f.get("mode") ?? "Cash", paidTo: f.get("paidTo") ?? "", note: f.get("note") ?? "", business: f.get("business"),
+  });
+  if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the expense details." };
+  const d = r.data;
+  await sql`update expenses set expense_date=${d.date}, category=${d.category}, amount=${d.amount}, payment_mode=${d.mode || "Cash"}, paid_to=${d.paidTo}, note=${d.note}, business=${d.business} where id=${id}`;
+  audit("expense", "update", `Updated expense #${id}: ${d.category} ₹${d.amount.toLocaleString("en-IN")}`,
+    { entityId: id, userId: user.uid, userName: user.name });
+  revalidatePath("/expenses");
+  revalidatePath("/");
+  return { ok: "Updated.", key: Date.now() };
 }
 
 export async function deleteExpense(id: number): Promise<ExpenseState> {
