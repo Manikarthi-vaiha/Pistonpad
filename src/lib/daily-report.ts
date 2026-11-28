@@ -1,5 +1,6 @@
 import "server-only";
 import { sql } from "./db";
+import { getFloatsOpenedOn, getFloatPaymentsOn, getOpenFloatsAsOf } from "./cash-floats";
 
 export type DailyReportRow = {
   no: number;
@@ -9,6 +10,14 @@ export type DailyReportRow = {
   credit: number;
 };
 
+export type OpenFloat = {
+  id: number;
+  given_by: string;
+  amount: number;
+  float_date: string;
+  balance: number;
+};
+
 export type DailyReport = {
   date: string;
   opening: number;
@@ -16,6 +25,7 @@ export type DailyReport = {
   totalDebit: number;
   totalCredit: number;
   closing: number;
+  openFloats: OpenFloat[];
 };
 
 export async function getDailyOpening(date: string, branchId: number): Promise<number> {
@@ -34,7 +44,7 @@ export async function saveDailyOpening(date: string, branchId: number, opening: 
 export async function getDailyReport(date: string, branchId: number): Promise<DailyReport> {
   const bf = sql`and branch_id = ${branchId}`;
 
-  const [opening, spareParts, creditCollections, bikeActivity, expenses, stockIn] = await Promise.all([
+  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
     getDailyOpening(date, branchId),
 
     // Spare parts: new invoices billed today, grouped by payment mode (excludes Pay Later)
@@ -43,6 +53,15 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       from invoices
       where invoice_date = ${date}::date and status <> 'cancelled' and payment_mode <> 'Pay Later' ${bf}
       group by payment_mode order by total desc`,
+
+    // Same-day Pay Later collections: cash/UPI received today on Pay Later invoices created today
+    sql<{ mode: string; total: number }[]>`
+      select p.mode, coalesce(sum(p.amount), 0) as total
+      from payments p
+      join invoices i on i.id = p.invoice_id
+      where p.paid_on::date = ${date}::date and i.invoice_date = ${date}::date
+        and i.payment_mode = 'Pay Later' and i.branch_id = ${branchId}
+      group by p.mode order by total desc`,
 
     // Credit collections: payments received today on previously due invoices
     sql<{ total: number }[]>`
@@ -72,6 +91,15 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       from purchases
       where purchase_date = ${date}::date ${bf}
       group by supplier_name order by total desc`,
+
+    // Float received today (credits)
+    getFloatsOpenedOn(date, branchId),
+
+    // Float returned today (debits)
+    getFloatPaymentsOn(date, branchId),
+
+    // Floats still open as of this date (warning)
+    getOpenFloatsAsOf(date, branchId),
   ]);
 
   const rows: DailyReportRow[] = [];
@@ -83,6 +111,13 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       rows.push({ no: no++, label: `Spare parts — ${r.mode}`, section: "Spare parts collections", debit: 0, credit: Number(r.total) });
     }
   }
+  // Same-day Pay Later collections (credit) — cash/UPI paid today on bills raised today as Pay Later
+  for (const r of sameDayPayLater) {
+    if (Number(r.total) > 0) {
+      rows.push({ no: no++, label: `Spare parts — ${r.mode} (Pay Later bill)`, section: "Spare parts collections", debit: 0, credit: Number(r.total) });
+    }
+  }
+
   // Credit collections (credit)
   if (Number(creditCollections[0]?.total ?? 0) > 0) {
     rows.push({ no: no++, label: "Due collected (credit sales)", section: "Spare parts collections", debit: 0, credit: Number(creditCollections[0].total) });
@@ -113,9 +148,23 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
     }
   }
 
+  // Float received (credit)
+  for (const f of floatsIn) {
+    if (Number(f.amount) > 0) {
+      rows.push({ no: no++, label: `Float received — ${f.given_by}`, section: "Cash floats", debit: 0, credit: Number(f.amount) });
+    }
+  }
+
+  // Float returned (debit)
+  for (const p of floatsOut) {
+    if (Number(p.amount_returned) > 0) {
+      rows.push({ no: no++, label: `Float returned — ${p.given_by}`, section: "Cash floats", debit: Number(p.amount_returned), credit: 0 });
+    }
+  }
+
   const totalCredit = rows.reduce((s, r) => s + r.credit, 0);
   const totalDebit = rows.reduce((s, r) => s + r.debit, 0);
   const closing = opening + totalCredit - totalDebit;
 
-  return { date, opening, rows, totalDebit, totalCredit, closing };
+  return { date, opening, rows, totalDebit, totalCredit, closing, openFloats };
 }
