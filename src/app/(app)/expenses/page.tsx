@@ -120,7 +120,7 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/expense
                 <tbody>
                   {rows.map((r, i) => (
                     <tr key={r.id} className="hover:bg-surface-2">
-                      <td className={`${td} num w-10 text-right text-ink-3`}>{rows.length - i}</td>
+                      <td className={`${td} num w-10 text-right text-ink-3`}>{i + 1}</td>
                       <td className={`${td} whitespace-nowrap`}>{dateLabel(r.expense_date)}</td>
                       <td className={td}>{r.category}</td>
                       <td className={td}><Badge tone={r.business === "vehicles" ? "info" : r.business === "shared" ? "neutral" : "primary"}>{BUSINESSES[r.business]?.short ?? r.business}</Badge></td>
