@@ -73,15 +73,22 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join invoices i on i.id = p.invoice_id
       where p.paid_on::date = ${date}::date and i.invoice_date < ${date}::date and i.branch_id = ${branchId}`,
 
-    // Bike sales and purchases on this date — use amount_paid_now when set (partial payment),
-    // fall back to price for full-payment sales where amount_paid_now is null.
+    // Bike sales and purchases on this date, broken down by payment mode.
+    // Uses vehicle_invoice_payments splits when present; falls back to
+    // payment_mode + amount_paid_now/price for invoices without splits.
     sql<{ kind: string; mode: string; total: number }[]>`
-      select d.kind, d.payment_mode as mode,
-        coalesce(sum(coalesce(d.amount_paid_now, d.price)), 0) as total
-      from vehicle_invoices d
-      join vehicles v on v.id = d.vehicle_id
-      where d.doc_date = ${date}::date and d.status = 'issued' and v.branch_id = ${branchId}
-      group by d.kind, d.payment_mode order by d.kind, total desc`,
+      select kind, mode, sum(amount) as total
+      from (
+        select d.kind,
+          case when vip.id is null then d.payment_mode else vip.mode end as mode,
+          case when vip.id is null then coalesce(d.amount_paid_now, d.price) else vip.amount end as amount
+        from vehicle_invoices d
+        join vehicles v on v.id = d.vehicle_id
+        left join vehicle_invoice_payments vip on vip.invoice_id = d.id
+        where d.doc_date = ${date}::date and d.status = 'issued' and v.branch_id = ${branchId}
+      ) sub
+      group by kind, mode
+      order by kind, total desc`,
 
     // Bike sale balances collected today (due_received_on set today)
     sql<{ mode: string; total: number }[]>`
