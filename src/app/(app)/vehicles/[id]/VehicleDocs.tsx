@@ -1,16 +1,19 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
-import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Plus, Printer, Share2, Trash2, X } from "lucide-react";
+import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Pencil, Plus, Printer, Share2, Trash2, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button, ConfirmDialog, cx, Field, Input, Notice, Select } from "@/components/ui";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
-import { isoDate } from "@/lib/format";
+import { isoDate, rupees } from "@/lib/format";
 import type { Financier } from "@/lib/financiers";
 import type { DueNote } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
-import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, markDueReceivedAction, type VehicleState } from "../actions";
+import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
+
+const EDIT_SPLIT_MODES = ["Cash", "UPI", "Card", "Bank", "Cheque"] as const;
+type SplitRow = { key: number; mode: string; amount: string };
 import { PhoneInput } from "@/lib/phone-input";
 import { KmInput } from "@/lib/km-input";
 import { NameWithTitleInput } from "@/lib/name-with-title-input";
@@ -308,15 +311,30 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
 }
 
 /** Print, PDF, share and (owner) cancel, on the document page. */
-export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancelled, isOwner, isSuperAdmin }: {
+export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancelled, isOwner, isSuperAdmin, currentSplits, amountPaid }: {
   vehicleId: number; docId: number; pdfPath: string; phone: string; shareText: string; cancelled: boolean; isOwner: boolean; isSuperAdmin: boolean;
+  currentSplits: { mode: string; amount: number }[]; amountPaid: number;
 }) {
   const [sharing, setSharing] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
+  const [splits, setSplits] = useState<SplitRow[]>([]);
+  let splitKey = 0;
+  const openSplit = () => {
+    setSplits(
+      currentSplits.length
+        ? currentSplits.map((p) => ({ key: splitKey++, mode: p.mode, amount: String(p.amount) }))
+        : [{ key: splitKey++, mode: "Cash", amount: String(amountPaid) }]
+    );
+    setSplitOpen((o) => !o);
+    setError("");
+  };
+  const splitTotal = splits.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const splitOk = amountPaid > 0 && Math.abs(splitTotal - amountPaid) < 0.01;
   const digits = phone.replace(/\D/g, "");
   const waNumber = digits.length === 10 ? "91" + digits : digits;
   const openWhatsApp = () => {
@@ -357,9 +375,54 @@ export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancel
         <a href={`${pdfPath}?download=1`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-2 bg-surface px-4 text-sm font-semibold hover:bg-surface-2">
           <FileDown className="h-4 w-4" /> PDF
         </a>
+        {isOwner && !cancelled && amountPaid > 0 ? <Button onClick={openSplit}><Pencil className="h-4 w-4" /> Edit payment</Button> : null}
         {isOwner && !cancelled ? <Button variant="danger" onClick={() => setCancelOpen((o) => !o)}><Ban className="h-4 w-4" /> Cancel</Button> : null}
         {isSuperAdmin ? <Button variant="danger" disabled={pending} onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" /> Delete</Button> : null}
       </div>
+      {splitOpen ? (
+        <div className="w-full max-w-xl rounded-xl border border-line bg-surface p-4">
+          <p className="mb-3 text-sm font-semibold">Edit payment — total must equal {rupees(amountPaid)}</p>
+          <div className="flex flex-col gap-2">
+            {splits.map((row, i) => (
+              <div key={row.key} className="flex items-end gap-2">
+                <Field label="Mode" className="w-36">
+                  <Select value={row.mode} onChange={(e) => setSplits(splits.map((r, j) => j === i ? { ...r, mode: e.target.value } : r))}>
+                    {EDIT_SPLIT_MODES.map((m) => <option key={m}>{m}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Amount" className="flex-1">
+                  <Input inputMode="decimal" value={row.amount}
+                    onChange={(e) => setSplits(splits.map((r, j) => j === i ? { ...r, amount: acceptDecimal(e.target.value, r.amount) } : r))}
+                    onKeyDown={onDecimalKeyDown} />
+                </Field>
+                {splits.length > 1 ? (
+                  <button type="button" onClick={() => setSplits(splits.filter((_, j) => j !== i))}
+                    className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-ink-3 hover:border-bad hover:text-bad">
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setSplits([...splits, { key: Date.now(), mode: "Cash", amount: "0" }])}
+              className="flex items-center gap-1 text-sm font-semibold text-primary hover:underline">
+              <Plus className="h-4 w-4" /> Add mode
+            </button>
+            <span className={`ml-auto text-sm font-semibold ${splitOk ? "text-good" : "text-bad"}`}>
+              Total: {rupees(splitTotal)} {splitOk ? "✓" : `(${rupees(Math.abs(splitTotal - amountPaid))} ${splitTotal > amountPaid ? "over" : "short"})`}
+            </span>
+            <Button variant="primary" disabled={pending || !splitOk}
+              onClick={() => start(async () => {
+                setError("");
+                const r = await editVehiclePaymentSplit(vehicleId, docId, splits.map((s) => ({ mode: s.mode, amount: Number(s.amount) })));
+                if (!r.error) { setSplitOpen(false); } else setError(r.error);
+              })}>
+              {pending ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {cancelOpen ? (
         <form className="flex w-full max-w-xl flex-col gap-3 rounded-xl border border-bad/30 bg-bad-soft p-4"
           onSubmit={(e) => { e.preventDefault(); start(async () => { await cancelVehicleDoc(vehicleId, docId, reason); setCancelOpen(false); }); }}>

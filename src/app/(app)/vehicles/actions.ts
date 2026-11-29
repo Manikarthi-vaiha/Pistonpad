@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
 import { dateLabel } from "@/lib/format";
 import { sql } from "@/lib/db";
-import { addDueNote, DocError, getDueNotes, hardDeleteVehicleDoc, issueVehicleDoc, markDueReceived, type VehicleDocKind } from "@/lib/vehicle-docs";
+import { addDueNote, DocError, getDueNotes, hardDeleteVehicleDoc, issueVehicleDoc, markDueReceived, updateVehiclePaymentSplit, type VehicleDocKind } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST, EVENT_KINDS, INSURANCE_TYPES, normalizeReg, parseReg, PHOTO_KINDS } from "@/lib/regno";
 import { audit } from "@/lib/audit";
 
@@ -303,18 +303,25 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
   });
   if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the sale details." };
   const d = r.data;
+  const payModes = f.getAll("payMode").map(String).filter(Boolean);
+  const payAmounts = f.getAll("payAmount").map((a) => parseFloat(String(a)) || 0);
+  const validSplits = payModes.map((mode, i) => ({ mode, amount: payAmounts[i] ?? 0 })).filter((s) => s.amount > 0);
   let doc: { id: number; doc_no: string };
   try {
     const isExchange = d.mode === "Exchange" && d.exchangeRegNo && d.exchangeValue != null;
+    const exchBalanceMode = isExchange && payModes.length > 0 ? payModes[0] : d.exchangeBalanceMode;
     doc = await sql.begin(async (tx) => {
       // If exchange deal, create the received bike as a new inventory record.
       let exchangeVehicleId: number | null = null;
       if (isExchange) {
         const reg = normalizeReg(d.exchangeRegNo);
         const [exv] = await tx<{ id: number }[]>`
-          insert into vehicles (reg_no, make, model, status, purchase_price, purchase_date, purchased_from, updated_at)
+          insert into vehicles (reg_no, make, model, status, purchase_price, purchase_date, purchased_from, branch_id, updated_at)
           values (${reg}, ${d.exchangeMake}, ${d.exchangeModel}, 'in_stock',
-                  ${d.exchangeValue ?? null}, ${d.date}, ${d.buyer}, now())
+                  ${d.exchangeValue ?? null}, ${d.date}, ${d.buyer}, ${user.branchId ?? 1}, now())
+          on conflict (reg_no) do update set make = excluded.make, model = excluded.model,
+            status = 'in_stock', purchase_price = excluded.purchase_price,
+            purchase_date = excluded.purchase_date, purchased_from = excluded.purchased_from, updated_at = now()
           returning id`;
         exchangeVehicleId = exv.id;
         await tx`insert into vehicle_events ${tx({ vehicle_id: exv.id, event_date: d.date, kind: "purchase", title: `Received in exchange for bike sold to ${d.buyer}`, cost: 0, user_id: user.uid })}`;
@@ -327,12 +334,12 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
                exchange_year = ${(isExchange && d.exchangeYear) ? d.exchangeYear : null},
                exchange_value = ${isExchange ? (d.exchangeValue ?? null) : null},
                exchange_vehicle_id = ${exchangeVehicleId},
-               exchange_balance_mode = ${isExchange ? d.exchangeBalanceMode : ""},
+               exchange_balance_mode = ${isExchange ? exchBalanceMode : ""},
                odometer_km = greatest(coalesce(odometer_km, 0), coalesce(${d.odometerKm}::int, 0)), updated_at = now()
                where id = ${vehicleId}`;
-      await tx`insert into vehicle_events ${tx({ vehicle_id: vehicleId, event_date: d.date, kind: "sale", title: isExchange ? `Sold to ${d.buyer} · exchange + ${d.exchangeBalanceMode || "cash"}` : `Sold to ${d.buyer} · paid by ${d.mode}`, cost: 0, user_id: user.uid })}`;
+      await tx`insert into vehicle_events ${tx({ vehicle_id: vehicleId, event_date: d.date, kind: "sale", title: isExchange ? `Sold to ${d.buyer} · exchange + ${exchBalanceMode || "cash"}` : `Sold to ${d.buyer} · paid by ${d.mode}`, cost: 0, user_id: user.uid })}`;
       const exchangeMakeModel = isExchange ? [d.exchangeMake, d.exchangeModel].filter(Boolean).join(" ") : "";
-      return issueVehicleDoc(tx, {
+      const newDoc = await issueVehicleDoc(tx, {
         vehicleId, kind: "sale", date: d.date, time: d.time, partyName: d.buyer, partyPhone: d.phone, partyAddress: d.address,
         partyIdProof: d.idProof, paymentMode: d.mode, odometerKm: d.odometerKm, papers: d.papers, notes: d.notes, userId: user.uid,
         buyerFinanceId: d.buyerFinanceId, buyerFinanceName: d.buyerFinanceName,
@@ -341,11 +348,17 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
         buyerInterestRate: d.buyerInterestRate, buyerRateType: d.buyerRateType, buyerRoundTo: d.buyerRoundTo,
         exchangeRegNo: isExchange ? normalizeReg(d.exchangeRegNo) : "",
         exchangeMakeModel, exchangeYear: isExchange ? d.exchangeYear : null,
-        exchangeValue: isExchange ? d.exchangeValue : null, exchangeBalanceMode: isExchange ? d.exchangeBalanceMode : "",
+        exchangeValue: isExchange ? d.exchangeValue : null, exchangeBalanceMode: isExchange ? exchBalanceMode : "",
         amountPaidNow: d.amountPaidNow ?? null,
         dueAmount: (d.amountPaidNow != null && d.amountPaidNow < d.price) ? d.price - d.amountPaidNow : null,
         dueDate: d.dueDate ?? null,
       });
+      if (validSplits.length > 0) {
+        await tx`insert into vehicle_invoice_payments ${tx(
+          validSplits.map((s, i) => ({ invoice_id: newDoc.id, mode: s.mode, amount: s.amount, sort_order: i }))
+        )}`;
+      }
+      return newDoc;
     });
   } catch (e) {
     if (e instanceof DocError) return { error: e.message };
@@ -373,6 +386,9 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
   const r = docSchema.safeParse({ date: str(f, "date"), party: str(f, "party"), phone: str(f, "phone"), mode: str(f, "mode"), ...docFieldValues(f) });
   if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the details." };
   const d = r.data;
+  const payModes = f.getAll("payMode").map(String).filter(Boolean);
+  const payAmounts = f.getAll("payAmount").map((a) => parseFloat(String(a)) || 0);
+  const validSplits = payModes.map((mode, i) => ({ mode, amount: payAmounts[i] ?? 0 })).filter((s) => s.amount > 0);
   let doc: { id: number; doc_no: string };
   try {
     doc = await sql.begin(async (tx) => {
@@ -387,7 +403,7 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
       } else {
         await tx`update vehicles set sold_address = ${d.address}, sold_id_proof = ${d.idProof}, updated_at = now() where id = ${vehicleId}`;
       }
-      return issueVehicleDoc(tx, {
+      const newDoc = await issueVehicleDoc(tx, {
         vehicleId, kind, date: d.date, time: d.time, partyName: d.party, partyPhone: d.phone, partyAddress: d.address,
         partyIdProof: d.idProof, paymentMode: d.mode, odometerKm: d.odometerKm, papers: d.papers, notes: d.notes, userId: user.uid,
         buyerFinanceId: d.buyerFinanceId, buyerFinanceName: d.buyerFinanceName,
@@ -395,6 +411,12 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
         buyerDocCharge: d.buyerDocCharge, buyerProcessingFee: d.buyerProcessingFee,
         buyerInterestRate: d.buyerInterestRate, buyerRateType: d.buyerRateType, buyerRoundTo: d.buyerRoundTo,
       });
+      if (validSplits.length > 0) {
+        await tx`insert into vehicle_invoice_payments ${tx(
+          validSplits.map((s, i) => ({ invoice_id: newDoc.id, mode: s.mode, amount: s.amount, sort_order: i }))
+        )}`;
+      }
+      return newDoc;
     });
   } catch (e) {
     if (e instanceof DocError) return { error: e.message };
@@ -406,6 +428,19 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
 }
 
 /** Owner only. The document keeps its number and shows CANCELLED. */
+export async function editVehiclePaymentSplit(vehicleId: number, docId: number, splits: { mode: string; amount: number }[]): Promise<VehicleState> {
+  await requireUser("owner");
+  try {
+    await updateVehiclePaymentSplit(docId, splits);
+    revalidatePath(`/vehicles/${vehicleId}/documents/${docId}`);
+    return { ok: "Payment updated." };
+  } catch (e) {
+    if (e instanceof DocError) return { error: e.message };
+    console.error(e);
+    return { error: "Could not save. Please try again." };
+  }
+}
+
 export async function cancelVehicleDoc(vehicleId: number, docId: number, reason: string): Promise<VehicleState> {
   const user = await requireUser("owner");
   await sql`update vehicle_invoices set status = 'cancelled', cancel_reason = ${reason.trim().slice(0, 200) || "Cancelled"}

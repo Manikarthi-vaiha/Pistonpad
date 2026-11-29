@@ -145,7 +145,7 @@ export type DocShop = {
 };
 
 export async function loadVehicleDoc(id: number) {
-  const [[doc], [shopRow]] = await Promise.all([
+  const [[doc], [shopRow], splits] = await Promise.all([
     sql<VehicleDoc[]>`
       select d.*, to_char(d.doc_date, 'YYYY-MM-DD') as doc_date, u.name as created_by
       from vehicle_invoices d left join users u on u.id = d.user_id where d.id = ${id}`,
@@ -166,13 +166,54 @@ export async function loadVehicleDoc(id: number) {
       left join vehicles v on v.id = d.vehicle_id
       left join branches b on b.id = v.branch_id
       where s.id = 1`,
+    sql<{ mode: string; amount: number }[]>`
+      select mode, amount::float as amount from vehicle_invoice_payments
+      where invoice_id = ${id} order by sort_order`,
   ]);
   if (!doc || !shopRow) return null;
   const { branch_id, branch_has_logo, branch_logo_version, ...shop } = shopRow;
   const logo_url = branch_has_logo
     ? `/api/shop-logo?branch=${branch_id}&v=${branch_logo_version}`
     : shop.logo ? `/api/shop-logo?v=${shop.logo_version}` : null;
-  return { doc, shop, logo_url };
+  return { doc, shop, logo_url, splits };
+}
+
+/**
+ * Replaces the payment split on a bike invoice.
+ * Splits must sum to the amount already collected (sum of existing splits, or
+ * amount_paid_now / buyer_down_payment / price as fallback for older records).
+ */
+export async function updateVehiclePaymentSplit(docId: number, splits: { mode: string; amount: number }[]) {
+  if (!splits.length) throw new DocError("Add at least one payment row.");
+  return sql.begin(async (tx) => {
+    const [doc] = await tx<{ status: string; payment_mode: string; amount_paid_now: number | null; buyer_down_payment: number | null; price: number }[]>`
+      select status, payment_mode, amount_paid_now, buyer_down_payment, price
+      from vehicle_invoices where id = ${docId} for update`;
+    if (!doc) throw new DocError("Document not found.");
+    if (doc.status === "cancelled") throw new DocError("Cannot edit a cancelled document.");
+
+    // Expected = sum of existing splits, or fallback to the appropriate column
+    const existing = await tx<{ total: number }[]>`
+      select coalesce(sum(amount), 0) as total from vehicle_invoice_payments where invoice_id = ${docId}`;
+    const existingTotal = Number(existing[0]?.total ?? 0);
+    const expected = existingTotal > 0
+      ? existingTotal
+      : doc.amount_paid_now != null ? Number(doc.amount_paid_now)
+      : doc.buyer_down_payment != null ? Number(doc.buyer_down_payment)
+      : Number(doc.price);
+
+    const splitTotal = splits.reduce((s, r) => s + r.amount, 0);
+    if (Math.abs(splitTotal - expected) > 0.01)
+      throw new DocError(`Split total ${splitTotal.toFixed(2)} must equal the amount paid ${expected.toFixed(2)}.`);
+
+    await tx`delete from vehicle_invoice_payments where invoice_id = ${docId}`;
+    for (const [i, s] of splits.entries()) {
+      await tx`insert into vehicle_invoice_payments (invoice_id, mode, amount, sort_order)
+               values (${docId}, ${s.mode}, ${s.amount}, ${i})`;
+    }
+    const newMode = splits.length === 1 ? splits[0].mode : "Multiple";
+    await tx`update vehicle_invoices set payment_mode = ${newMode} where id = ${docId}`;
+  });
 }
 
 /** Permanently erases a vehicle invoice and its related notes from the database. */
@@ -211,7 +252,7 @@ export type DocModel = {
   shop: { name: string; address: string; contact: string; gstin: string };
 };
 
-export function buildDocModel(doc: VehicleDoc, shop: DocShop): DocModel {
+export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: string; amount: number }[] = []): DocModel {
   const b = doc.bike;
   const sale = doc.kind === "sale";
   const shopParty: DocParty = {
@@ -280,13 +321,25 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop): DocModel {
     const exDesc = [doc.exchange_make_model, doc.exchange_reg_no, doc.exchange_year ? `(${doc.exchange_year})` : ""].filter(Boolean).join(" · ");
     rows.push([`Exchange allowance (${exDesc})`, `− ${money(Number(doc.exchange_value))}`]);
     const balance = doc.price - Number(doc.exchange_value);
-    if (balance > 0) rows.push([`Balance paid by ${doc.exchange_balance_mode || "buyer"}`, money(balance)]);
+    if (balance > 0) {
+      if (splits.length > 1) {
+        for (const s of splits) rows.push([s.mode, money(Number(s.amount))]);
+      } else {
+        rows.push([`Balance paid by ${splits[0]?.mode || doc.exchange_balance_mode || "buyer"}`, money(balance)]);
+      }
+    }
   } else if (hasPartial) {
     rows.push([`Paid now (${doc.payment_mode || "Cash"})`, money(Number(doc.amount_paid_now))]);
     const dueLabel = doc.due_date ? `Balance due from buyer (by ${day(doc.due_date)})` : "Balance due from buyer";
     rows.push([dueLabel, money(Number(doc.due_amount))]);
-  } else if (!hasBuyerFinance && doc.payment_mode) {
-    rows.push([sale ? "Paid by" : "Paid to the seller by", doc.payment_mode]);
+  } else if (!hasBuyerFinance && (doc.payment_mode || splits.length > 0)) {
+    if (splits.length > 1) {
+      for (const s of splits) rows.push([`${sale ? "Paid by" : "Paid to the seller by"} ${s.mode}`, money(Number(s.amount))]);
+    } else if (splits.length === 1) {
+      rows.push([sale ? "Paid by" : "Paid to the seller by", splits[0].mode]);
+    } else if (doc.payment_mode) {
+      rows.push([sale ? "Paid by" : "Paid to the seller by", doc.payment_mode]);
+    }
   }
   const loanNote = !sale && doc.loan_amount > 0 && doc.loan_payer === "owner"
     ? `The seller will close the loan with ${fin} (${money(doc.loan_amount)}) and hand over the NOC.` : "";

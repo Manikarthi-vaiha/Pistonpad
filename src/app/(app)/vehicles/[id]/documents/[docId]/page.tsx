@@ -18,8 +18,13 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
   const data = await loadVehicleDoc(Number(docId));
   if (!data || data.doc.vehicle_id !== Number(id)) notFound();
   const { shop, logo_url, doc } = data;
+  const amountPaid = data.splits.length > 0
+    ? data.splits.reduce((s: number, r: { amount: number }) => s + Number(r.amount), 0)
+    : doc.amount_paid_now != null ? Number(doc.amount_paid_now)
+    : doc.buyer_down_payment != null ? Number(doc.buyer_down_payment)
+    : 0;
   const dueNotes = doc.due_amount && Number(doc.due_amount) > 0 ? await getDueNotes(doc.id) : [];
-  const m = buildDocModel(doc, data.shop);
+  const m = buildDocModel(doc, data.shop, data.splits);
   const shareText = [`*${m.shop.name}*`, `${m.title} ${m.no} · ${m.date}`, `${m.plate} · ${doc.bike.make} ${doc.bike.model}`, `${m.total[0]}: ${m.total[1]}`].join("\n");
 
   return (
@@ -27,7 +32,9 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
       <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link href={`/vehicles/${id}`} className="flex items-center gap-1.5 text-sm font-semibold text-ink-2 hover:text-ink"><ArrowLeft className="h-4 w-4" /> {m.plate}</Link>
         <DocActions vehicleId={Number(id)} docId={doc.id} pdfPath={vehicleDocPdfPath(doc.id)} phone={doc.party_phone} shareText={shareText}
-          cancelled={m.cancelled} isOwner={user.role === "owner" || user.role === "super_admin"} isSuperAdmin={user.role === "super_admin"} />
+          cancelled={m.cancelled} isOwner={user.role === "owner" || user.role === "super_admin"} isSuperAdmin={user.role === "super_admin"}
+          currentSplits={data.splits.map((s: { mode: string; amount: number }) => ({ mode: s.mode, amount: Number(s.amount) }))}
+          amountPaid={amountPaid} />
       </div>
       {isNew && !m.cancelled ? (
         <div className="no-print mb-5">
