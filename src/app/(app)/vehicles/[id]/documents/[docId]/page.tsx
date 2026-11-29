@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Bike document" };
 export default async function VehicleDocPage({ params, searchParams }: PageProps<"/vehicles/[id]/documents/[docId]">) {
   const user = await requireUser();
   const { id, docId } = await params;
-  const { new: isNew } = await searchParams;
+  const { new: isNew, from } = await searchParams;
   if (!/^\d+$/.test(id) || !/^\d+$/.test(docId)) notFound();
   const data = await loadVehicleDoc(Number(docId));
   if (!data || data.doc.vehicle_id !== Number(id)) notFound();
@@ -30,7 +30,7 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
   return (
     <>
       <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
-        <Link href={`/vehicles/${id}`} className="flex items-center gap-1.5 text-sm font-semibold text-ink-2 hover:text-ink"><ArrowLeft className="h-4 w-4" /> {m.plate}</Link>
+        <Link href={from === "list" ? "/vehicles/documents" : `/vehicles/${id}`} className="flex items-center gap-1.5 text-sm font-semibold text-ink-2 hover:text-ink"><ArrowLeft className="h-4 w-4" /> {from === "list" ? "Invoices" : m.plate}</Link>
         <DocActions vehicleId={Number(id)} docId={doc.id} pdfPath={vehicleDocPdfPath(doc.id)} phone={doc.party_phone} shareText={shareText}
           cancelled={m.cancelled} isOwner={user.role === "owner" || user.role === "super_admin"} isSuperAdmin={user.role === "super_admin"}
           currentSplits={data.splits.map((s: { mode: string; amount: number }) => ({ mode: s.mode, amount: Number(s.amount) }))}

@@ -17,12 +17,12 @@ const KINDS = [["", "All"], ["sale", "Sale invoices"], ["purchase", "Purchase re
 const STATUSES = [["", "Any status"], ["issued", "Issued"], ["cancelled", "Cancelled"]] as const;
 
 export default async function VehicleDocsPage({ searchParams }: PageProps<"/vehicles/documents">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
   const date = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(one(k)) ? one(k) : "");
   const q = one("q").trim(), kind = one("kind"), status = one("status"), from = date("from"), to = date("to");
-  const [r, shop] = await Promise.all([searchVehicleDocs({ q, kind, status, from, to }), getShop()]);
+  const [r, shop] = await Promise.all([searchVehicleDocs({ q, kind, status, from, to }), getShop(user.branchId)]);
   const qs = (patch: Record<string, string>) => {
     const p = new URLSearchParams({ ...(q && { q }), ...(kind && { kind }), ...(status && { status }), ...(from && { from }), ...(to && { to }), ...patch });
     for (const [k, v] of [...p]) if (!v) p.delete(k);
@@ -82,7 +82,7 @@ export default async function VehicleDocsPage({ searchParams }: PageProps<"/vehi
                   return (
                     <tr key={d.id} className="hover:bg-surface-2">
                       <td className={td}>
-                        <Link href={`/vehicles/${d.vehicle_id}/documents/${d.id}`} className="font-mono text-[13px] font-semibold text-primary hover:underline">{d.doc_no}</Link>
+                        <Link href={`/vehicles/${d.vehicle_id}/documents/${d.id}?from=list`} className="font-mono text-[13px] font-semibold text-primary hover:underline">{d.doc_no}</Link>
                         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
                           <Badge tone={sale ? "good" : "info"}>{sale ? "Sale invoice" : "Purchase receipt"}</Badge>
                           {d.status === "cancelled" ? <Badge tone="bad">Cancelled</Badge> : null}
