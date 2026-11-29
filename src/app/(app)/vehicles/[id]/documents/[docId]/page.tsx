@@ -22,7 +22,7 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
     ? data.splits.reduce((s: number, r: { amount: number }) => s + Number(r.amount), 0)
     : doc.amount_paid_now != null ? Number(doc.amount_paid_now)
     : doc.buyer_down_payment != null ? Number(doc.buyer_down_payment)
-    : 0;
+    : Number(doc.price);
   const dueNotes = doc.due_amount && Number(doc.due_amount) > 0 ? await getDueNotes(doc.id) : [];
   const m = buildDocModel(doc, data.shop, data.splits);
   const shareText = [`*${m.shop.name}*`, `${m.title} ${m.no} · ${m.date}`, `${m.plate} · ${doc.bike.make} ${doc.bike.model}`, `${m.total[0]}: ${m.total[1]}`].join("\n");
