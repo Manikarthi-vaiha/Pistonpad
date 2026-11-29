@@ -10,9 +10,10 @@ rsync -avz \
   --exclude='node_modules' \
   --exclude='.env*' \
   --exclude='docker-compose.override.yml' \
+  --exclude='.claude' \
   ./ "$VPS:$REMOTE/"
 
 echo "→ Building and restarting app on VPS..."
-ssh "$VPS" "cd $REMOTE && docker compose up -d --build app"
+ssh "$VPS" "cd $REMOTE && docker compose build --no-cache app && docker compose up -d --force-recreate app"
 
 echo "✓ Deploy complete."
