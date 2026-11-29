@@ -193,6 +193,45 @@ export async function getPendingPartsDues(): Promise<PendingPartsDue[]> {
     order by created_at asc`;
 }
 
+export const SPLIT_MODES = ["Cash", "UPI", "Card", "Bank", "Cheque"] as const;
+
+/**
+ * Replaces the payment split on an already-paid invoice.
+ * The total collected (amount_paid) must not change — only how it was received.
+ * Preserves the original paid_on date so historical day books are unaffected.
+ */
+export async function updatePaymentSplit(invoiceId: number, splits: { mode: string; amount: number }[], userId: number) {
+  if (!splits.length) throw new BillError("Add at least one payment row.");
+  return sql.begin(async (tx) => {
+    const [inv] = await tx<{ status: string; amount_paid: number; customer_id: number | null; invoice_date: string }[]>`
+      select status, amount_paid, customer_id,
+             to_char(invoice_date, 'YYYY-MM-DD') as invoice_date
+      from invoices where id = ${invoiceId} for update`;
+    if (!inv) throw new BillError("Invoice not found.");
+    if (inv.status === "cancelled") throw new BillError("Cannot edit a cancelled invoice.");
+
+    const splitTotal = splits.reduce((s, r) => s + r.amount, 0);
+    if (Math.abs(splitTotal - Number(inv.amount_paid)) > 0.01)
+      throw new BillError(`Split total ${splitTotal.toFixed(2)} must equal the amount paid ${Number(inv.amount_paid).toFixed(2)}.`);
+
+    // Preserve the original paid_on date from the first existing payment record,
+    // falling back to the invoice date so historical day books stay correct.
+    const [firstPay] = await tx<{ paid_on: string }[]>`
+      select to_char(paid_on, 'YYYY-MM-DD') as paid_on
+      from payments where invoice_id = ${invoiceId} order by id limit 1`;
+    const paidOn = firstPay?.paid_on ?? inv.invoice_date;
+
+    await tx`delete from payments where invoice_id = ${invoiceId}`;
+    for (const s of splits) {
+      await tx`insert into payments (invoice_id, customer_id, amount, mode, user_id, paid_on)
+               values (${invoiceId}, ${inv.customer_id}, ${s.amount}, ${s.mode}, ${userId}, ${paidOn}::date)`;
+    }
+
+    const newMode = splits.length === 1 ? splits[0].mode : "Multiple";
+    await tx`update invoices set payment_mode = ${newMode} where id = ${invoiceId}`;
+  });
+}
+
 /** Permanently erases an invoice from the database. If it was not cancelled, stock is restored first. */
 export async function hardDeleteInvoice(invoiceId: number, userId: number) {
   return sql.begin(async (tx) => {

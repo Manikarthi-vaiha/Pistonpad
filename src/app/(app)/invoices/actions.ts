@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
-import { BillError, cancelInvoice, createInvoice, hardDeleteInvoice, receivePayment, type InvoiceInput } from "@/lib/invoices";
+import { BillError, cancelInvoice, createInvoice, hardDeleteInvoice, receivePayment, updatePaymentSplit, type InvoiceInput } from "@/lib/invoices";
 
 export type ActionResult<T = unknown> = { ok: true; data: T } | { ok: false, error: string };
 
@@ -40,6 +40,18 @@ export async function voidInvoice(invoiceId: number, reason: string): Promise<Ac
   try {
     await cancelInvoice(invoiceId, reason, user.uid);
     revalidatePath(`/invoices/${invoiceId}`);
+    return { ok: true, data: null };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function editPaymentSplit(invoiceId: number, splits: { mode: string; amount: number }[]): Promise<ActionResult<null>> {
+  const user = await requireUser("owner");
+  try {
+    await updatePaymentSplit(invoiceId, splits, user.uid);
+    revalidatePath(`/invoices/${invoiceId}`);
+    revalidatePath("/");
     return { ok: true, data: null };
   } catch (e) {
     return fail(e);

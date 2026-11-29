@@ -47,12 +47,15 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
   const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
     getDailyOpening(date, branchId),
 
-    // Spare parts: new invoices billed today, grouped by payment mode (excludes Pay Later)
+    // Spare parts: payments received on invoices billed today (excludes Pay Later).
+    // Uses the payments table so split-payment edits are reflected correctly.
     sql<{ mode: string; total: number }[]>`
-      select payment_mode as mode, coalesce(sum(amount_paid), 0) as total
-      from invoices
-      where invoice_date = ${date}::date and status <> 'cancelled' and payment_mode <> 'Pay Later' ${bf}
-      group by payment_mode order by total desc`,
+      select p.mode, coalesce(sum(p.amount), 0) as total
+      from payments p
+      join invoices i on i.id = p.invoice_id
+      where i.invoice_date = ${date}::date and i.status <> 'cancelled'
+        and i.payment_mode <> 'Pay Later' and i.branch_id = ${branchId}
+      group by p.mode order by total desc`,
 
     // Same-day Pay Later collections: cash/UPI received today on Pay Later invoices created today
     sql<{ mode: string; total: number }[]>`

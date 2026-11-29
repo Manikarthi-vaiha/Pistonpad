@@ -2,23 +2,42 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, FileDown, IndianRupee, Loader2, MessageCircle, Printer, ReceiptIndianRupee, Share2, Trash2 } from "lucide-react";
+import { Ban, FileDown, IndianRupee, Loader2, MessageCircle, Pencil, Plus, Printer, ReceiptIndianRupee, Share2, Trash2, X } from "lucide-react";
 import { Button, ConfirmDialog, Field, Input, LinkButton, Notice, Select } from "@/components/ui";
 import { rupees } from "@/lib/format";
-import { addPayment, deleteInvoicePermanently, voidInvoice } from "../actions";
+import { addPayment, deleteInvoicePermanently, editPaymentSplit, voidInvoice } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 
-export function InvoiceActions({ invoiceId, status, due, isOwner, isSuperAdmin, phone, shareText, pdfPath }: {
-  invoiceId: number; status: string; due: number; isOwner: boolean; isSuperAdmin: boolean; phone: string; shareText: string; pdfPath: string;
+const SPLIT_MODES = ["Cash", "UPI", "Card", "Bank", "Cheque"] as const;
+type SplitRow = { key: number; mode: string; amount: string };
+
+export function InvoiceActions({ invoiceId, status, due, amountPaid, currentPayments, isOwner, isSuperAdmin, phone, shareText, pdfPath }: {
+  invoiceId: number; status: string; due: number; amountPaid: number;
+  currentPayments: { mode: string; amount: number }[];
+  isOwner: boolean; isSuperAdmin: boolean; phone: string; shareText: string; pdfPath: string;
 }) {
   const router = useRouter();
-  const [panel, setPanel] = useState<"" | "pay" | "cancel">("");
+  const [panel, setPanel] = useState<"" | "pay" | "cancel" | "split">("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [amount, setAmount] = useState(String(due));
   const [mode, setMode] = useState("Cash");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
+
+  const [splits, setSplits] = useState<SplitRow[]>([]);
+  let splitKey = 0;
+  const openSplit = () => {
+    setSplits(
+      currentPayments.length
+        ? currentPayments.map((p) => ({ key: splitKey++, mode: p.mode, amount: String(p.amount) }))
+        : [{ key: splitKey++, mode: "Cash", amount: String(amountPaid) }]
+    );
+    setPanel(panel === "split" ? "" : "split");
+    setError("");
+  };
+  const splitTotal = splits.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const splitOk = Math.abs(splitTotal - amountPaid) < 0.01;
 
   const [sharing, setSharing] = useState(false);
 
@@ -92,10 +111,58 @@ export function InvoiceActions({ invoiceId, status, due, isOwner, isSuperAdmin, 
         <a href={`${pdfPath}?download=1`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-2 bg-surface px-4 text-sm font-semibold hover:bg-surface-2">
           <FileDown className="h-4 w-4" /> PDF
         </a>
+        {isOwner && status !== "cancelled" && amountPaid > 0 ? (
+          <Button onClick={openSplit}><Pencil className="h-4 w-4" /> Edit payment</Button>
+        ) : null}
         {isOwner && status !== "cancelled" ? <Button variant="danger" onClick={() => setPanel(panel === "cancel" ? "" : "cancel")}><Ban className="h-4 w-4" /> Cancel</Button> : null}
         {isSuperAdmin ? <Button variant="danger" disabled={pending} onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" /> Delete</Button> : null}
         <LinkButton href="/billing" variant="secondary"><ReceiptIndianRupee className="h-4 w-4" /> Next bill</LinkButton>
       </div>
+
+      {panel === "split" ? (
+        <div className="w-full max-w-xl rounded-xl border border-line bg-surface p-4">
+          <p className="mb-3 text-sm font-semibold">Edit payment — total must equal {rupees(amountPaid)}</p>
+          <div className="flex flex-col gap-2">
+            {splits.map((row, i) => (
+              <div key={row.key} className="flex items-end gap-2">
+                <Field label="Mode" className="w-36">
+                  <Select value={row.mode} onChange={(e) => setSplits(splits.map((r, j) => j === i ? { ...r, mode: e.target.value } : r))}>
+                    {SPLIT_MODES.map((m) => <option key={m}>{m}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Amount" className="flex-1">
+                  <Input inputMode="decimal" value={row.amount}
+                    onChange={(e) => setSplits(splits.map((r, j) => j === i ? { ...r, amount: acceptDecimal(e.target.value, r.amount) } : r))}
+                    onKeyDown={onDecimalKeyDown} />
+                </Field>
+                {splits.length > 1 ? (
+                  <button type="button" onClick={() => setSplits(splits.filter((_, j) => j !== i))}
+                    className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-ink-3 hover:border-bad hover:text-bad">
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setSplits([...splits, { key: Date.now(), mode: "Cash", amount: "0" }])}
+              className="flex items-center gap-1 text-sm font-semibold text-primary hover:underline">
+              <Plus className="h-4 w-4" /> Add mode
+            </button>
+            <span className={`ml-auto text-sm font-semibold ${splitOk ? "text-good" : "text-bad"}`}>
+              Total: {rupees(splitTotal)} {splitOk ? "✓" : `(${rupees(Math.abs(splitTotal - amountPaid))} ${splitTotal > amountPaid ? "over" : "short"})`}
+            </span>
+            <Button variant="primary" disabled={pending || !splitOk}
+              onClick={() => start(async () => {
+                setError("");
+                const r = await editPaymentSplit(invoiceId, splits.map((s) => ({ mode: s.mode, amount: Number(s.amount) })));
+                if (r.ok) { setPanel(""); router.refresh(); } else setError(r.error ?? "Could not save.");
+              })}>
+              {pending ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {panel === "pay" ? (
         <form className="grid w-full max-w-xl grid-cols-1 gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-[1fr_1fr_1.4fr_auto] sm:items-end"

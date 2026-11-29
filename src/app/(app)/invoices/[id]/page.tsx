@@ -47,7 +47,9 @@ export default async function InvoicePage({ params, searchParams }: PageProps<"/
       <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link href="/invoices" className="flex items-center gap-1.5 text-sm font-semibold text-ink-2 hover:text-ink"><ArrowLeft className="h-4 w-4" /> Invoices</Link>
         <InvoiceActions
-          invoiceId={inv.id} status={inv.status} due={due} isOwner={user.role === "owner" || user.role === "super_admin"}
+          invoiceId={inv.id} status={inv.status} due={due} amountPaid={Number(inv.amount_paid)}
+          currentPayments={payments.map((p) => ({ mode: p.mode, amount: Number(p.amount) }))}
+          isOwner={user.role === "owner" || user.role === "super_admin"}
           isSuperAdmin={user.role === "super_admin"}
           phone={inv.customer_phone} shareText={shareText} pdfPath={invoicePdfPath(inv.id)}
         />
