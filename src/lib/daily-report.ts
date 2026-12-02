@@ -44,10 +44,10 @@ export async function saveDailyOpening(date: string, branchId: number, opening: 
 export async function getDailyReport(date: string, branchId: number): Promise<DailyReport> {
   const bf = sql`and branch_id = ${branchId}`;
 
-  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
+  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeFinanceDownPayments, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
     getDailyOpening(date, branchId),
 
-    // Spare parts: payments received on invoices billed today (excludes Pay Later).
+    // Spare parts: Cash payments received on invoices billed today (excludes Pay Later).
     // Uses the payments table so split-payment edits are reflected correctly.
     sql<{ mode: string; total: number }[]>`
       select p.mode, coalesce(sum(p.amount), 0) as total
@@ -55,25 +55,28 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join invoices i on i.id = p.invoice_id
       where i.invoice_date = ${date}::date and i.status <> 'cancelled'
         and i.payment_mode <> 'Pay Later' and i.branch_id = ${branchId}
+        and p.mode = 'Cash'
       group by p.mode order by total desc`,
 
-    // Same-day Pay Later collections: cash/UPI received today on Pay Later invoices created today
+    // Same-day Pay Later collections: Cash received today on Pay Later invoices created today
     sql<{ mode: string; total: number }[]>`
       select p.mode, coalesce(sum(p.amount), 0) as total
       from payments p
       join invoices i on i.id = p.invoice_id
       where p.paid_on::date = ${date}::date and i.invoice_date = ${date}::date
         and i.payment_mode = 'Pay Later' and i.branch_id = ${branchId}
+        and p.mode = 'Cash'
       group by p.mode order by total desc`,
 
-    // Credit collections: payments received today on previously due invoices
+    // Credit collections: Cash payments received today on previously due invoices
     sql<{ total: number }[]>`
       select coalesce(sum(p.amount), 0) as total
       from payments p
       join invoices i on i.id = p.invoice_id
-      where p.paid_on::date = ${date}::date and i.invoice_date < ${date}::date and i.branch_id = ${branchId}`,
+      where p.paid_on::date = ${date}::date and i.invoice_date < ${date}::date
+        and i.branch_id = ${branchId} and p.mode = 'Cash'`,
 
-    // Bike sales and purchases on this date, broken down by payment mode.
+    // Bike sales and purchases on this date — Cash portion only.
     // Uses vehicle_invoice_payments splits when present; falls back to
     // payment_mode + amount_paid_now/price for invoices without splits.
     sql<{ kind: string; mode: string; total: number }[]>`
@@ -87,10 +90,22 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
         left join vehicle_invoice_payments vip on vip.invoice_id = d.id
         where d.doc_date = ${date}::date and d.status = 'issued' and v.branch_id = ${branchId}
       ) sub
+      where mode = 'Cash'
       group by kind, mode
       order by kind, total desc`,
 
-    // Bike sale balances collected today (due_received_on set today)
+    // Finance cash down payments received on bike sales today — the portion paid in Cash by the buyer directly
+    sql<{ mode: string; total: number }[]>`
+      select coalesce(nullif(d.buyer_down_payment_mode, ''), 'Cash') as mode,
+        coalesce(sum(d.buyer_down_payment), 0) as total
+      from vehicle_invoices d
+      join vehicles v on v.id = d.vehicle_id
+      where d.doc_date = ${date}::date and d.status = 'issued' and d.kind = 'sale' and v.branch_id = ${branchId}
+        and d.buyer_down_payment is not null and d.buyer_down_payment > 0
+        and coalesce(nullif(d.buyer_down_payment_mode, ''), 'Cash') = 'Cash'
+      group by d.buyer_down_payment_mode order by total desc`,
+
+    // Bike sale balances collected today (due_received_on set today) — Cash only
     sql<{ mode: string; total: number }[]>`
       select coalesce(nullif(d.payment_mode, ''), 'Cash') as mode,
         coalesce(sum(d.due_amount), 0) as total
@@ -98,6 +113,7 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join vehicles v on v.id = d.vehicle_id
       where d.due_received_on = ${date}::date and d.kind = 'sale'
         and d.status = 'issued' and v.branch_id = ${branchId}
+        and coalesce(nullif(d.payment_mode, ''), 'Cash') = 'Cash'
       group by d.payment_mode order by total desc`,
 
     // Expenses paid today
@@ -153,6 +169,13 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       } else {
         rows.push({ no: no++, label: `Bike purchased — ${r.mode}`, section: "Bike sales & purchases", debit: Number(r.total), credit: 0 });
       }
+    }
+  }
+
+  // Finance cash down payments received today (credit)
+  for (const r of bikeFinanceDownPayments) {
+    if (Number(r.total) > 0) {
+      rows.push({ no: no++, label: `Finance down payment — ${r.mode}`, section: "Bike sales & purchases", debit: 0, credit: Number(r.total) });
     }
   }
 

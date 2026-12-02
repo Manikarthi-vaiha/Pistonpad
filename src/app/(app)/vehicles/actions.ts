@@ -254,6 +254,7 @@ const financeFields = {
   buyerFinanceId: z.union([z.literal(""), z.coerce.number().int().positive()]).transform((v) => (v === "" ? null : Number(v))).nullable().optional(),
   buyerFinanceName: text(120),
   buyerDownPayment: optNum(),
+  buyerDownPaymentMode: text(30),
   buyerTenureMonths: z.union([z.literal(""), z.coerce.number().int().min(1).max(120)]).transform((v) => (v === "" ? null : Number(v))).nullable().optional(),
   buyerEmiAmount: optNum(),
   buyerDocCharge: optNum(),
@@ -266,7 +267,8 @@ const docFieldValues = (f: FormData) => ({
   time: str(f, "time"), address: str(f, "address"), idProof: str(f, "idProof"), odometerKm: strOrNull(f, "odometerKm"),
   papers: [...new Set(f.getAll("papers").map(String))], notes: str(f, "docNotes"),
   buyerFinanceId: str(f, "buyerFinanceId"), buyerFinanceName: str(f, "buyerFinanceName"),
-  buyerDownPayment: str(f, "buyerDownPayment"), buyerTenureMonths: str(f, "buyerTenureMonths"),
+  buyerDownPayment: str(f, "buyerDownPayment"), buyerDownPaymentMode: str(f, "buyerDownPaymentMode") || "Cash",
+  buyerTenureMonths: str(f, "buyerTenureMonths"),
   buyerEmiAmount: str(f, "buyerEmiAmount"),
   buyerDocCharge: str(f, "buyerDocCharge"), buyerProcessingFee: str(f, "buyerProcessingFee"),
   buyerInterestRate: str(f, "buyerInterestRate"),
@@ -343,14 +345,29 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
         vehicleId, kind: "sale", date: d.date, time: d.time, partyName: d.buyer, partyPhone: d.phone, partyAddress: d.address,
         partyIdProof: d.idProof, paymentMode: d.mode, odometerKm: d.odometerKm, papers: d.papers, notes: d.notes, userId: user.uid,
         buyerFinanceId: d.buyerFinanceId, buyerFinanceName: d.buyerFinanceName,
-        buyerDownPayment: d.buyerDownPayment, buyerTenureMonths: d.buyerTenureMonths, buyerEmiAmount: d.buyerEmiAmount,
+        buyerDownPayment: d.buyerDownPayment, buyerDownPaymentMode: d.buyerDownPaymentMode,
+        buyerTenureMonths: d.buyerTenureMonths, buyerEmiAmount: d.buyerEmiAmount,
         buyerDocCharge: d.buyerDocCharge, buyerProcessingFee: d.buyerProcessingFee,
         buyerInterestRate: d.buyerInterestRate, buyerRateType: d.buyerRateType, buyerRoundTo: d.buyerRoundTo,
         exchangeRegNo: isExchange ? normalizeReg(d.exchangeRegNo) : "",
         exchangeMakeModel, exchangeYear: isExchange ? d.exchangeYear : null,
         exchangeValue: isExchange ? d.exchangeValue : null, exchangeBalanceMode: isExchange ? exchBalanceMode : "",
-        amountPaidNow: d.amountPaidNow ?? null,
-        dueAmount: (d.amountPaidNow != null && d.amountPaidNow < d.price) ? d.price - d.amountPaidNow : null,
+        amountPaidNow: (() => {
+          if (isExchange) {
+            const splitTotal = validSplits.reduce((s, v) => s + v.amount, 0);
+            return splitTotal > 0 ? splitTotal : null;
+          }
+          return d.amountPaidNow ?? null;
+        })(),
+        dueAmount: (() => {
+          if (isExchange) {
+            const cashBalance = d.price - (d.exchangeValue ?? 0);
+            const splitTotal = validSplits.reduce((s, v) => s + v.amount, 0);
+            return splitTotal > 0 && splitTotal < cashBalance ? cashBalance - splitTotal : null;
+          }
+          if (d.amountPaidNow == null) return null;
+          return d.amountPaidNow < d.price ? d.price - d.amountPaidNow : null;
+        })(),
         dueDate: d.dueDate ?? null,
       });
       if (validSplits.length > 0) {
@@ -407,7 +424,8 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
         vehicleId, kind, date: d.date, time: d.time, partyName: d.party, partyPhone: d.phone, partyAddress: d.address,
         partyIdProof: d.idProof, paymentMode: d.mode, odometerKm: d.odometerKm, papers: d.papers, notes: d.notes, userId: user.uid,
         buyerFinanceId: d.buyerFinanceId, buyerFinanceName: d.buyerFinanceName,
-        buyerDownPayment: d.buyerDownPayment, buyerTenureMonths: d.buyerTenureMonths, buyerEmiAmount: d.buyerEmiAmount,
+        buyerDownPayment: d.buyerDownPayment, buyerDownPaymentMode: d.buyerDownPaymentMode,
+        buyerTenureMonths: d.buyerTenureMonths, buyerEmiAmount: d.buyerEmiAmount,
         buyerDocCharge: d.buyerDocCharge, buyerProcessingFee: d.buyerProcessingFee,
         buyerInterestRate: d.buyerInterestRate, buyerRateType: d.buyerRateType, buyerRoundTo: d.buyerRoundTo,
       });
@@ -423,15 +441,19 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
     console.error(e);
     return { error: "Could not issue the document. Please try again." };
   }
+  audit("invoice", "create", `Issued ${kind} document ${doc.doc_no} for vehicle ${vehicleId}`,
+    { entityId: doc.id, userId: user.uid, userName: user.name });
   touch(vehicleId);
   redirect(`/vehicles/${vehicleId}/documents/${doc.id}?new=1`);
 }
 
 /** Owner only. The document keeps its number and shows CANCELLED. */
 export async function editVehiclePaymentSplit(vehicleId: number, docId: number, splits: { mode: string; amount: number }[]): Promise<VehicleState> {
-  await requireUser("owner");
+  const user = await requireUser("owner");
   try {
     await updateVehiclePaymentSplit(docId, splits);
+    audit("invoice", "edit_payment", `Updated payment split for invoice ${docId} (vehicle ${vehicleId})`,
+      { entityId: docId, userId: user.uid, userName: user.name });
     revalidatePath(`/vehicles/${vehicleId}/documents/${docId}`);
     return { ok: "Payment updated." };
   } catch (e) {

@@ -67,6 +67,7 @@ export function DocFields({ who, nowTime, odometerKm, papers, address = "", idPr
 export function FinanceSection({ financiers, salePrice }: { financiers: Financier[]; salePrice?: number }) {
   const [finId, setFinId] = useState("");
   const [downPayment, setDownPayment] = useState("");
+  const [downPaymentMode, setDownPaymentMode] = useState("Cash");
   const [tenure, setTenure] = useState("24");
   const [docChargeInput, setDocChargeInput] = useState("");
   const [processingFeeInput, setProcessingFeeInput] = useState("");
@@ -136,6 +137,15 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
           <Input name="buyerDownPayment" inputMode="decimal" value={downPayment} onChange={(e) => setDownPayment(acceptDecimal(e.target.value, downPayment))} onKeyDown={onDecimalKeyDown}
             placeholder={price > 0 ? `e.g. ${Math.round(price * 0.3).toLocaleString("en-IN")}` : "0"} />
         </Field>
+        <Field label="Down payment method" hint="How the buyer paid the down payment">
+          <Select name="buyerDownPaymentMode" value={downPaymentMode} onChange={(e) => setDownPaymentMode(e.target.value)}>
+            <option value="Cash">Cash</option>
+            <option value="UPI">UPI</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Card">Card</option>
+          </Select>
+        </Field>
         <Field label="Tenure (months)" hint={emi ? `EMI ≈ ₹${emi.toLocaleString("en-IN")}/month` : undefined}>
           <Input name="buyerTenureMonths" type="number" inputMode="numeric" min="1" max="360"
             value={tenure} onChange={(e) => setTenure(e.target.value)} required placeholder="e.g. 24" />
@@ -197,7 +207,7 @@ const SPLIT_MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Card", "Finance"
 
 
 /** Multi-row payment breakdown widget. Submits as payMode[] and payAmount[] arrays. */
-export function PaymentSplitsInput({ balance, initialMode = "Cash", onModeChange }: { balance: number; initialMode?: string; onModeChange?: (mode: string) => void }) {
+export function PaymentSplitsInput({ balance, initialMode = "Cash", onModeChange, onTotalChange }: { balance: number; initialMode?: string; onModeChange?: (mode: string) => void; onTotalChange?: (total: number) => void }) {
   const fmt = (v: number) => "₹" + v.toLocaleString("en-IN");
   const startMode = SPLIT_MODES.includes(initialMode) ? initialMode : "Cash";
   const [splits, setSplits] = useState([{ mode: startMode, amount: balance > 0 ? String(balance) : "" }]);
@@ -211,6 +221,8 @@ export function PaymentSplitsInput({ balance, initialMode = "Cash", onModeChange
 
   const total = splits.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
   const valid = balance <= 0 || Math.abs(total - balance) <= 1;
+
+  useEffect(() => { onTotalChange?.(total); }, [total, onTotalChange]);
 
   const updateMode = (i: number, mode: string) => {
     setSplits(prev => prev.map((r, j) => j === i ? { ...r, mode } : r));

@@ -38,7 +38,8 @@ export type VehicleDocInput = {
   paymentMode: string; odometerKm: number | null; papers: string[]; notes: string; userId: number;
   // Buyer's finance details (sale only)
   buyerFinanceId?: number | null; buyerFinanceName?: string;
-  buyerDownPayment?: number | null; buyerTenureMonths?: number | null; buyerEmiAmount?: number | null;
+  buyerDownPayment?: number | null; buyerDownPaymentMode?: string;
+  buyerTenureMonths?: number | null; buyerEmiAmount?: number | null;
   buyerDocCharge?: number | null; buyerProcessingFee?: number | null;
   buyerInterestRate?: number | null; buyerRateType?: string; buyerRoundTo?: number;
   // Exchange deal (sale only)
@@ -104,6 +105,7 @@ export async function issueVehicleDoc(tx: Tx, input: VehicleDocInput) {
       buyer_finance_id: input.buyerFinanceId ?? null,
       buyer_finance_name: input.buyerFinanceName ?? "",
       buyer_down_payment: input.buyerDownPayment ?? null,
+      buyer_down_payment_mode: input.buyerDownPaymentMode ?? "Cash",
       buyer_tenure_months: input.buyerTenureMonths ?? null,
       buyer_emi_amount: input.buyerEmiAmount ?? null,
       buyer_doc_charge: input.buyerDocCharge ?? null,
@@ -133,7 +135,8 @@ export type VehicleDoc = {
   payment_mode: string; odometer_km: number | null; bike: BikeSnapshot; papers: string[]; notes: string;
   status: "issued" | "cancelled"; cancel_reason: string; created_by: string | null;
   buyer_finance_id: number | null; buyer_finance_name: string;
-  buyer_down_payment: number | null; buyer_tenure_months: number | null; buyer_emi_amount: number | null;
+  buyer_down_payment: number | null; buyer_down_payment_mode: string;
+  buyer_tenure_months: number | null; buyer_emi_amount: number | null;
   buyer_interest_rate: number | null; buyer_rate_type: string; buyer_round_to: number;
   buyer_doc_charge: number | null; buyer_processing_fee: number | null;
   exchange_reg_no: string; exchange_make_model: string; exchange_year: number | null;
@@ -232,7 +235,11 @@ export async function vehicleDocsFor(vehicleId: number) {
 /* ---------- One description of the document, rendered both as the web page and as the PDF ---------- */
 
 const money = (n: number) => `₹${Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const day = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const day = (d: string) => {
+  if (!d) return "";
+  const dt = new Date(d + "T00:00:00");
+  return isNaN(dt.getTime()) ? "" : dt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+};
 const dayTime = (d: Date) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 export type DocParty = { role: string; name: string; lines: string[] };
@@ -288,7 +295,7 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
       const docCharge = doc.buyer_doc_charge != null ? Number(doc.buyer_doc_charge) : 0;
       const processingFee = doc.buyer_processing_fee != null ? Number(doc.buyer_processing_fee) : 0;
       const totalLoan = remainingLoan + docCharge + processingFee;
-      rows.push([`Down payment by buyer (${doc.payment_mode || "Cash"})`, money(Number(doc.buyer_down_payment))]);
+      rows.push([`Down payment by buyer (${doc.buyer_down_payment_mode || "Cash"})`, money(Number(doc.buyer_down_payment))]);
       rows.push([`Remaining loan (financed by ${buyerFin})`, money(remainingLoan)]);
       if (docCharge > 0)
         rows.push([`Documentation charge (paid to ${buyerFin})`, money(docCharge)]);
@@ -322,7 +329,16 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
     rows.push([`Exchange allowance (${exDesc})`, `− ${money(Number(doc.exchange_value))}`]);
     const balance = doc.price - Number(doc.exchange_value);
     if (balance > 0) {
-      if (splits.length > 1) {
+      const paidNow = doc.amount_paid_now != null ? Number(doc.amount_paid_now) : null;
+      const dueAmt = doc.due_amount != null ? Number(doc.due_amount) : null;
+      const isPartialExchange = paidNow != null && dueAmt != null && dueAmt > 0 && paidNow < balance;
+      if (isPartialExchange) {
+        const modeLabel = splits.length > 0 ? splits[0].mode : (doc.exchange_balance_mode || "Cash");
+        rows.push([`Paid now (${modeLabel})`, money(paidNow!)]);
+        const dueDateStr = doc.due_date ? day(doc.due_date) : "";
+        const dueLabel = dueDateStr ? `Balance due from buyer (by ${dueDateStr})` : "Balance due from buyer";
+        rows.push([dueLabel, money(dueAmt!)]);
+      } else if (splits.length > 1) {
         for (const s of splits) rows.push([s.mode, money(Number(s.amount))]);
       } else {
         rows.push([`Balance paid by ${splits[0]?.mode || doc.exchange_balance_mode || "buyer"}`, money(balance)]);
@@ -330,8 +346,9 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
     }
   } else if (hasPartial) {
     rows.push([`Paid now (${doc.payment_mode || "Cash"})`, money(Number(doc.amount_paid_now))]);
-    const dueLabel = doc.due_date ? `Balance due from buyer (by ${day(doc.due_date)})` : "Balance due from buyer";
-    rows.push([dueLabel, money(Number(doc.due_amount))]);
+    const dueDateFmt = doc.due_date ? day(doc.due_date) : "";
+    const dueLabel2 = dueDateFmt ? `Balance due from buyer (by ${dueDateFmt})` : "Balance due from buyer";
+    rows.push([dueLabel2, money(Number(doc.due_amount))]);
   } else if (!hasBuyerFinance && (doc.payment_mode || splits.length > 0)) {
     if (splits.length > 1) {
       for (const s of splits) rows.push([`${sale ? "Paid by" : "Paid to the seller by"} ${s.mode}`, money(Number(s.amount))]);
@@ -413,13 +430,14 @@ export async function getPendingDues(): Promise<PendingDue[]> {
 export type VehicleDocRow = {
   id: number; vehicle_id: number; kind: VehicleDocKind; doc_no: string; doc_date: string; party_name: string; party_phone: string;
   price: number; status: string; reg_no: string; bike_name: string;
+  due_amount: number | null; due_date: string | null; due_received_on: string | null;
 };
 
 /**
  * All bike documents, newest first. Searches the details printed on the documents themselves (person's name and
  * phone, document number, vehicle number, bike), so a cancelled invoice or an RC-spelling of a name is still found.
  */
-export async function searchVehicleDocs(f: { q?: string; kind?: string; status?: string; from?: string; to?: string; limit?: number }) {
+export async function searchVehicleDocs(f: { q?: string; kind?: string; status?: string; from?: string; to?: string; limit?: number; balanceDue?: boolean }) {
   const limit = Math.min(f.limit ?? 200, 500);
   const conds = [sql`true`];
   const words = (f.q ?? "").toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0, 6);
@@ -432,6 +450,7 @@ export async function searchVehicleDocs(f: { q?: string; kind?: string; status?:
   }
   if (f.kind === "sale" || f.kind === "purchase") conds.push(sql`d.kind = ${f.kind}`);
   if (f.status === "issued" || f.status === "cancelled") conds.push(sql`d.status = ${f.status}`);
+  if (f.balanceDue) conds.push(sql`d.due_amount > 0 and d.due_received_on is null and d.status = 'issued'`);
   if (f.from) conds.push(sql`d.doc_date >= ${f.from}`);
   if (f.to) conds.push(sql`d.doc_date <= ${f.to}`);
   const where = conds.reduce((a, c) => sql`${a} and ${c}`);
@@ -439,7 +458,8 @@ export async function searchVehicleDocs(f: { q?: string; kind?: string; status?:
     sql<VehicleDocRow[]>`
       select d.id, d.vehicle_id, d.kind, d.doc_no, to_char(d.doc_date, 'YYYY-MM-DD') as doc_date, d.party_name, d.party_phone,
              d.price, d.status, d.bike->>'reg_no' as reg_no,
-             trim(concat_ws(' ', d.bike->>'make', d.bike->>'model', d.bike->>'variant')) as bike_name
+             trim(concat_ws(' ', d.bike->>'make', d.bike->>'model', d.bike->>'variant')) as bike_name,
+             d.due_amount, to_char(d.due_date, 'YYYY-MM-DD') as due_date, d.due_received_on
       from vehicle_invoices d where ${where}
       order by d.doc_date desc, d.id desc limit ${limit + 1}`,
     sql<{ n: number; sales: number; sales_n: number; purchases: number; purchases_n: number }[]>`

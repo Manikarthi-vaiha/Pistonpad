@@ -12,18 +12,13 @@ import {
 } from "../actions";
 import type { Financier } from "@/lib/financiers";
 import { DocFields, FinanceSection, PaymentModeSelect, PaymentSplitsInput } from "./VehicleDocs";
-import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
+import { acceptDecimal, onDecimalKeyDown, onIntegerKeyDown, onIntegerInput } from "@/lib/decimal-input";
 import { PhoneInput } from "@/lib/phone-input";
 import { KmInput } from "@/lib/km-input";
 import { NameWithTitleInput } from "@/lib/name-with-title-input";
 
 type Action = (id: number, s: VehicleState, f: FormData) => Promise<VehicleState>;
 
-const onYearKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-  const nav = ["Backspace", "Delete", "Tab", "ArrowLeft", "ArrowRight", "Home", "End"];
-  if (nav.includes(e.key) || /^\d$/.test(e.key)) return;
-  e.preventDefault();
-};
 
 /** A collapsible "+ Add …" form that resets itself after each successful save. */
 function AddForm({ vehicleId, action, label, children, submit }: {
@@ -118,6 +113,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
   const [mode, setMode] = useState("Cash");
   const [exValue, setExValue] = useState("");
   const [exBalanceMode, setExBalanceMode] = useState("Cash");
+  const [exSplitsTotal, setExSplitsTotal] = useState(0);
   const [paidNow, setPaidNow] = useState("");
   const below = minPrice != null && Number(price) > 0 && Number(price) < minPrice;
   const salePrice = parseFloat(price) || undefined;
@@ -126,6 +122,8 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
   const isFinance = mode === "Finance";
   const isPayLater = mode === "Pay Later";
   const exNum = isExchange ? (parseFloat(exValue) || 0) : 0;
+  const exCashBalance = Math.max(0, numPrice - exNum); // what buyer owes in cash after exchange
+  const exDueNum = isExchange && exSplitsTotal > 0 && exSplitsTotal < exCashBalance ? exCashBalance - exSplitsTotal : 0;
   const profit = totalCost > 0 && numPrice > 0 ? numPrice - totalCost : null;
   const paidNowNum = parseFloat(paidNow) || 0;
   const dueNum = isPayLater ? numPrice : (paidNowNum > 0 && paidNowNum < numPrice ? numPrice - paidNowNum : 0);
@@ -178,7 +176,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
               </Field>
               <Field label="Make"><Input name="exchangeMake" placeholder="Honda" /></Field>
               <Field label="Model"><Input name="exchangeModel" placeholder="Activa 6G" /></Field>
-              <Field label="Year"><Input name="exchangeYear" inputMode="numeric" placeholder="2020" maxLength={4} onKeyDown={onYearKeyDown} onInput={(e) => { const el = e.currentTarget; el.value = el.value.replace(/\D/g, "").slice(0, 4); }} /></Field>
+              <Field label="Year"><Input name="exchangeYear" inputMode="numeric" placeholder="2020" maxLength={4} onKeyDown={onIntegerKeyDown} onInput={onIntegerInput} /></Field>
               <Field label="Exchange value ₹" hint="What we are paying for their bike">
                 <Input name="exchangeValue" inputMode="decimal" value={exValue} onChange={(e) => setExValue(acceptDecimal(e.target.value, exValue))} onKeyDown={onDecimalKeyDown} required={isExchange} />
               </Field>
@@ -189,11 +187,23 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
                 <span className="font-semibold text-ink">{fmt(Math.max(0, numPrice - exNum))}</span>
               </div>
             )}
-            <Field label="Balance paid by">
-              <PaymentSplitsInput balance={Math.max(0, numPrice - exNum)} onModeChange={setExBalanceMode} />
+            <Field label="Balance paid by" hint={exCashBalance > 0 ? `Reduce the amount below if buyer pays less than ${fmt(exCashBalance)} now` : undefined}>
+              <PaymentSplitsInput balance={exCashBalance} onModeChange={setExBalanceMode} onTotalChange={setExSplitsTotal} />
             </Field>
             {exBalanceMode === "Finance" && (
               <FinanceSection financiers={financiers} salePrice={Math.max(0, numPrice - exNum)} />
+            )}
+            {exDueNum > 0 && (
+              <>
+                <Field label="Balance due by">
+                  <DatePicker name="dueDate" ariaLabel="Balance due by" />
+                </Field>
+                <div className="rounded border border-warn/40 bg-warn-soft/30 px-3 py-2 text-[12.5px]">
+                  <span className="text-ink-3">Balance due from buyer: </span>
+                  <span className="font-semibold text-warn">{fmt(exDueNum)}</span>
+                  <span className="text-ink-3 ml-2">— will be tracked and followed up</span>
+                </div>
+              </>
             )}
           </div>
         )}
