@@ -33,6 +33,7 @@ export const invoiceInput = z.object({
   priceType: z.enum(["wholesale", "showroom"]).default("wholesale"),
   paymentMode: z.enum(PAYMENT_MODES),
   amountPaid: z.number().nonnegative(),
+  splits: z.array(z.object({ mode: z.string(), amount: z.number().nonnegative() })).optional(),
   notes: z.string().max(500).default(""),
   invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -81,7 +82,9 @@ export async function createInvoice(input: InvoiceInput, userId: number, branchI
       return { it, p, calcIn: { qty: it.qty, rate: it.rate, discountPct: it.discountPct, gstRate: p.gst_rate, cost: unitCost } };
     });
     const bill = calcBill(lines.map((l) => l.calcIn), data.interstate);
-    if (data.paymentMode !== "Pay Later" && r2(data.amountPaid) < bill.total) throw new BillError(`Collect the full amount of ₹${bill.total} before saving — bills can't be left on credit.`);
+    const splitsTotal = (data.splits ?? []).filter((s) => s.amount > 0).reduce((s, r) => s + r.amount, 0);
+    const effectivePaid = splitsTotal > 0 ? splitsTotal : data.amountPaid;
+    if (data.paymentMode !== "Pay Later" && r2(effectivePaid) < bill.total) throw new BillError(`Collect the full amount of ₹${bill.total} before saving — bills can't be left on credit.`);
 
     // Customer: existing id, or find/create by phone, or walk-in
     let customerId: number | null = data.customer.id ?? null;
@@ -105,7 +108,12 @@ export async function createInvoice(input: InvoiceInput, userId: number, branchI
       customerId = c.id;
     }
 
-    const paid = data.paymentMode === "Pay Later" ? 0 : Math.min(r2(data.amountPaid), bill.total);
+    const validSplits = (data.splits ?? []).filter((s) => s.amount > 0);
+    const isPayLater = data.paymentMode === "Pay Later";
+    const paid = isPayLater ? 0 : validSplits.length > 0
+      ? Math.min(r2(validSplits.reduce((s, r) => s + r.amount, 0)), bill.total)
+      : Math.min(r2(data.amountPaid), bill.total);
+    const primaryMode = isPayLater ? "Pay Later" : validSplits.length > 1 ? "Multiple" : validSplits[0]?.mode ?? data.paymentMode;
     const status = paid >= bill.total ? "paid" : paid > 0 ? "partial" : "due";
     const fy = financialYear();
     const [{ last_seq: seq }] = await tx<{ last_seq: number }[]>`
@@ -123,7 +131,7 @@ export async function createInvoice(input: InvoiceInput, userId: number, branchI
         subtotal, discount, taxable, cgst, sgst, igst, round_off, total, cost_total, amount_paid, payment_mode, status, notes, user_id, price_type, invoice_date)
       values (${branchId}, ${invoiceNo}, ${fy}, ${seq}, ${customerId}, ${customerName}, ${data.customer.phone}, ${data.customer.gstin}, ${data.interstate},
         ${bill.subtotal}, ${bill.discount}, ${bill.taxable}, ${bill.cgst}, ${bill.sgst}, ${bill.igst}, ${bill.roundOff}, ${bill.total},
-        ${bill.cost}, ${paid}, ${data.paymentMode}, ${status}, ${data.notes}, ${userId}, ${data.priceType},
+        ${bill.cost}, ${paid}, ${primaryMode}, ${status}, ${data.notes}, ${userId}, ${data.priceType},
         ${data.invoiceDate ?? null}::date)
       returning id`;
 
@@ -136,8 +144,15 @@ export async function createInvoice(input: InvoiceInput, userId: number, branchI
     await applyStock(tx, [...need].map(([id, q]) => ({ id, change: -q })), "sale", inv.id, userId);
 
     if (paid > 0) {
-      await tx`insert into payments (invoice_id, customer_id, amount, mode, user_id)
-               values (${inv.id}, ${customerId}, ${paid}, ${data.paymentMode}, ${userId})`;
+      if (validSplits.length > 1) {
+        for (const s of validSplits) {
+          await tx`insert into payments (invoice_id, customer_id, amount, mode, user_id)
+                   values (${inv.id}, ${customerId}, ${s.amount}, ${s.mode}, ${userId})`;
+        }
+      } else {
+        await tx`insert into payments (invoice_id, customer_id, amount, mode, user_id)
+                 values (${inv.id}, ${customerId}, ${paid}, ${primaryMode}, ${userId})`;
+      }
     }
     return { id: inv.id, invoiceNo, total: bill.total };
   });

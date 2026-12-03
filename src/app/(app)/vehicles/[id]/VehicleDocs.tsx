@@ -11,6 +11,7 @@ import type { DueNote } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
 import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
+import { PaymentSplitsInput as SharedPaymentSplitsInput, BIKE_SPLIT_MODES, BILL_SPLIT_MODES } from "@/components/PaymentSplitsInput";
 
 const EDIT_SPLIT_MODES = ["Cash", "UPI", "Card", "Bank", "Cheque"] as const;
 type SplitRow = { key: number; mode: string; amount: string };
@@ -67,7 +68,7 @@ export function DocFields({ who, nowTime, odometerKm, papers, address = "", idPr
 export function FinanceSection({ financiers, salePrice }: { financiers: Financier[]; salePrice?: number }) {
   const [finId, setFinId] = useState("");
   const [downPayment, setDownPayment] = useState("");
-  const [downPaymentMode, setDownPaymentMode] = useState("Cash");
+  const [downPayNum, setDownPayNum] = useState(0);
   const [tenure, setTenure] = useState("24");
   const [docChargeInput, setDocChargeInput] = useState("");
   const [processingFeeInput, setProcessingFeeInput] = useState("");
@@ -134,17 +135,13 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
         )}
         {finId && <input type="hidden" name="buyerFinanceName" value={selectedFin?.name ?? ""} />}
         <Field label="Down payment ₹" hint={remainingLoan != null ? `Remaining loan: ₹${remainingLoan.toLocaleString("en-IN")}` : price > 0 ? "Enter down payment" : undefined}>
-          <Input name="buyerDownPayment" inputMode="decimal" value={downPayment} onChange={(e) => setDownPayment(acceptDecimal(e.target.value, downPayment))} onKeyDown={onDecimalKeyDown}
+          <Input name="buyerDownPayment" inputMode="decimal" value={downPayment}
+            onChange={(e) => { const v = acceptDecimal(e.target.value, downPayment); setDownPayment(v); setDownPayNum(parseFloat(v) || 0); }}
+            onKeyDown={onDecimalKeyDown}
             placeholder={price > 0 ? `e.g. ${Math.round(price * 0.3).toLocaleString("en-IN")}` : "0"} />
         </Field>
-        <Field label="Down payment method" hint="How the buyer paid the down payment">
-          <Select name="buyerDownPaymentMode" value={downPaymentMode} onChange={(e) => setDownPaymentMode(e.target.value)}>
-            <option value="Cash">Cash</option>
-            <option value="UPI">UPI</option>
-            <option value="Bank Transfer">Bank Transfer</option>
-            <option value="Cheque">Cheque</option>
-            <option value="Card">Card</option>
-          </Select>
+        <Field label="Down payment method" hint="How the buyer paid the down payment" className="col-span-2">
+          <SharedPaymentSplitsInput balance={downPayNum} fieldPrefix="downPay" modes={[...BILL_SPLIT_MODES]} />
         </Field>
         <Field label="Tenure (months)" hint={emi ? `EMI ≈ ₹${emi.toLocaleString("en-IN")}/month` : undefined}>
           <Input name="buyerTenureMonths" type="number" inputMode="numeric" min="1" max="360"
@@ -203,67 +200,9 @@ export function FinanceSection({ financiers, salePrice }: { financiers: Financie
   );
 }
 
-const SPLIT_MODES = ["Cash", "UPI", "Bank Transfer", "Cheque", "Card", "Finance", "Other"];
-
-
 /** Multi-row payment breakdown widget. Submits as payMode[] and payAmount[] arrays. */
-export function PaymentSplitsInput({ balance, initialMode = "Cash", onModeChange, onTotalChange }: { balance: number; initialMode?: string; onModeChange?: (mode: string) => void; onTotalChange?: (total: number) => void }) {
-  const fmt = (v: number) => "₹" + v.toLocaleString("en-IN");
-  const startMode = SPLIT_MODES.includes(initialMode) ? initialMode : "Cash";
-  const [splits, setSplits] = useState([{ mode: startMode, amount: balance > 0 ? String(balance) : "" }]);
-
-  useEffect(() => {
-    setSplits(prev => {
-      if (prev.length !== 1) return prev;
-      return [{ ...prev[0], amount: balance > 0 ? String(balance) : prev[0].amount }];
-    });
-  }, [balance]);
-
-  const total = splits.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
-  const valid = balance <= 0 || Math.abs(total - balance) <= 1;
-
-  useEffect(() => { onTotalChange?.(total); }, [total, onTotalChange]);
-
-  const updateMode = (i: number, mode: string) => {
-    setSplits(prev => prev.map((r, j) => j === i ? { ...r, mode } : r));
-    onModeChange?.(mode);
-  };
-  const updateAmount = (i: number, amount: string) => setSplits(prev => {
-    const cur = prev[i]?.amount ?? "";
-    const next = acceptDecimal(amount, cur);
-    return prev.map((r, j) => j === i ? { ...r, amount: next } : r);
-  });
-  const addRow = () => setSplits(prev => [...prev, { mode: "Cash", amount: "" }]);
-  const removeRow = (i: number) => setSplits(prev => prev.filter((_, j) => j !== i));
-
-  return (
-    <div className="flex flex-col gap-2">
-      {splits.map((row, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Select name="payMode" value={row.mode} onChange={(e) => updateMode(i, e.target.value)}>
-            {SPLIT_MODES.map(m => <option key={m}>{m}</option>)}
-          </Select>
-          <Input name="payAmount" inputMode="decimal" value={row.amount}
-            onChange={(e) => updateAmount(i, e.target.value)} onKeyDown={onDecimalKeyDown} placeholder="₹ amount" />
-          {splits.length > 1 && (
-            <button type="button" onClick={() => removeRow(i)}
-              className="shrink-0 rounded-md p-1.5 text-ink-3 hover:bg-bad-soft hover:text-bad">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      ))}
-      <button type="button" onClick={addRow}
-        className="flex items-center gap-1 self-start text-[13px] text-primary hover:underline">
-        <Plus className="h-3.5 w-3.5" /> Add payment method
-      </button>
-      {splits.length > 1 && balance > 0 && (
-        <div className={`rounded-lg px-3 py-2 text-[13px] ${valid ? "bg-good-soft/50 text-good" : "bg-bad-soft/50 text-bad"}`}>
-          Total: {fmt(total)} / {fmt(balance)} {valid ? "✓" : `(${fmt(Math.abs(total - balance))} ${total < balance ? "short" : "over"})`}
-        </div>
-      )}
-    </div>
-  );
+export function PaymentSplitsInput(props: { balance: number; initialMode?: string; onModeChange?: (mode: string) => void; onTotalChange?: (total: number) => void }) {
+  return <SharedPaymentSplitsInput {...props} modes={[...BIKE_SPLIT_MODES]} />;
 }
 
 /**

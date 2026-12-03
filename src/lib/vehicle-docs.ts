@@ -39,6 +39,7 @@ export type VehicleDocInput = {
   // Buyer's finance details (sale only)
   buyerFinanceId?: number | null; buyerFinanceName?: string;
   buyerDownPayment?: number | null; buyerDownPaymentMode?: string;
+  buyerDownPaymentSplits?: { mode: string; amount: number }[] | null;
   buyerTenureMonths?: number | null; buyerEmiAmount?: number | null;
   buyerDocCharge?: number | null; buyerProcessingFee?: number | null;
   buyerInterestRate?: number | null; buyerRateType?: string; buyerRoundTo?: number;
@@ -106,6 +107,7 @@ export async function issueVehicleDoc(tx: Tx, input: VehicleDocInput) {
       buyer_finance_name: input.buyerFinanceName ?? "",
       buyer_down_payment: input.buyerDownPayment ?? null,
       buyer_down_payment_mode: input.buyerDownPaymentMode ?? "Cash",
+      buyer_down_payment_splits: input.buyerDownPaymentSplits?.length ? tx.json(input.buyerDownPaymentSplits) : null,
       buyer_tenure_months: input.buyerTenureMonths ?? null,
       buyer_emi_amount: input.buyerEmiAmount ?? null,
       buyer_doc_charge: input.buyerDocCharge ?? null,
@@ -135,7 +137,7 @@ export type VehicleDoc = {
   payment_mode: string; odometer_km: number | null; bike: BikeSnapshot; papers: string[]; notes: string;
   status: "issued" | "cancelled"; cancel_reason: string; created_by: string | null;
   buyer_finance_id: number | null; buyer_finance_name: string;
-  buyer_down_payment: number | null; buyer_down_payment_mode: string;
+  buyer_down_payment: number | null; buyer_down_payment_mode: string; buyer_down_payment_splits: { mode: string; amount: number }[] | null;
   buyer_tenure_months: number | null; buyer_emi_amount: number | null;
   buyer_interest_rate: number | null; buyer_rate_type: string; buyer_round_to: number;
   buyer_doc_charge: number | null; buyer_processing_fee: number | null;
@@ -295,7 +297,12 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
       const docCharge = doc.buyer_doc_charge != null ? Number(doc.buyer_doc_charge) : 0;
       const processingFee = doc.buyer_processing_fee != null ? Number(doc.buyer_processing_fee) : 0;
       const totalLoan = remainingLoan + docCharge + processingFee;
-      rows.push([`Down payment by buyer (${doc.buyer_down_payment_mode || "Cash"})`, money(Number(doc.buyer_down_payment))]);
+      const dpSplits = doc.buyer_down_payment_splits;
+      if (dpSplits && dpSplits.length > 1) {
+        for (const s of dpSplits) rows.push([`Down payment by buyer (${s.mode})`, money(s.amount)]);
+      } else {
+        rows.push([`Down payment by buyer (${doc.buyer_down_payment_mode || "Cash"})`, money(Number(doc.buyer_down_payment))]);
+      }
       rows.push([`Remaining loan (financed by ${buyerFin})`, money(remainingLoan)]);
       if (docCharge > 0)
         rows.push([`Documentation charge (paid to ${buyerFin})`, money(docCharge)]);

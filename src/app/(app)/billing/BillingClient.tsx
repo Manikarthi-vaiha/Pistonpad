@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Minus, Plus, Store, Trash2, UserRound, X } from "lucide-react";
 import { PartPicker, type PartPickerHandle, type PickedPart } from "@/components/PartPicker";
 import { Badge, Button, Card, CardHeader, cx, Field, Input, inputClass, Kbd, Notice } from "@/components/ui";
-import { acceptDecimal, onDecimalKeyDown, onDecimalInput } from "@/lib/decimal-input";
+import { onDecimalInput, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PhoneInput } from "@/lib/phone-input";
 import { calcBill } from "@/lib/billing-calc";
 import { GSTIN_RE, GST_STATES, rupees, rupees2 } from "@/lib/format";
 import { saveBill } from "../invoices/actions";
+import { PaymentSplitsInput, BILL_SPLIT_MODES, type PaymentSplit } from "@/components/PaymentSplitsInput";
 
 type Source = "stock" | "outside";
 type PriceType = "wholesale" | "showroom";
@@ -20,7 +21,6 @@ const rateFor = (p: PickedPart, t: PriceType) => (t === "showroom" ? (p.retail_p
 type Customer = { id?: number; name: string; phone: string; gstin: string; due?: number; limit?: number };
 type CustomerHit = { id: number; name: string; phone: string | null; gstin: string; state_code: string; due: number; credit_limit: number };
 
-const MODES = ["Cash", "UPI", "Card", "Bank", "Pay Later"] as const;
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
@@ -29,8 +29,8 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
   const picker = useRef<PartPickerHandle>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [customer, setCustomer] = useState<Customer>({ name: "", phone: "", gstin: "" });
-  const [mode, setMode] = useState<(typeof MODES)[number]>("Cash");
-  const [paidInput, setPaidInput] = useState<string | null>(null);
+  const [isPayLater, setIsPayLater] = useState(false);
+  const [splits, setSplits] = useState<PaymentSplit[]>([{ mode: "Cash", amount: 0 }]);
   const [notes, setNotes] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(todayStr());
   const [priceType, setPriceType] = useState<PriceType>("wholesale");
@@ -45,8 +45,7 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
     () => calcBill(lines.map((l) => ({ qty: l.qty, rate: l.rate, discountPct: l.discountPct, gstRate: l.part.gst_rate })), interstate),
     [lines, interstate],
   );
-  const isPayLater = mode === "Pay Later";
-  const paid = isPayLater ? 0 : (paidInput === null ? bill.total : Number(paidInput) || 0);
+  const paid = isPayLater ? 0 : splits.reduce((s, r) => s + r.amount, 0);
 
   useEffect(() => {
     picker.current?.focus();
@@ -77,7 +76,7 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
     setLines((ls) => ls.map((l) => ({ ...l, rate: rateFor(l.part, t) })));
   };
   const reset = () => {
-    setLines([]); setCustomer({ name: "", phone: "", gstin: "" }); setMode("Cash"); setPaidInput(null); setNotes(""); setInvoiceDate(todayStr()); setError(""); setInterstateOverride(null);
+    setLines([]); setCustomer({ name: "", phone: "", gstin: "" }); setIsPayLater(false); setSplits([{ mode: "Cash", amount: 0 }]); setNotes(""); setInvoiceDate(todayStr()); setError(""); setInterstateOverride(null);
     picker.current?.focus();
   };
 
@@ -101,8 +100,9 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
         })),
         interstate,
         priceType,
-        paymentMode: mode,
+        paymentMode: isPayLater ? "Pay Later" : (splits[0]?.mode as "Cash") ?? "Cash",
         amountPaid: isPayLater ? 0 : bill.total,
+        splits: isPayLater ? undefined : splits.filter((s) => s.amount > 0),
         notes,
         invoiceDate: isOwner ? invoiceDate : undefined,
       });
@@ -247,34 +247,22 @@ export function BillingClient({ shopState, isOwner }: { shopState: string; isOwn
               {gstState && GST_STATES[gstState] ? <span className="text-ink-3">· {GST_STATES[gstState]}</span> : null}
             </label>
 
-            <div>
-              <p className="mb-2 text-[13px] font-medium text-ink-2">Paid by</p>
-              <div className="grid grid-cols-5 gap-1 rounded-lg bg-surface-2 p-1">
-                {MODES.map((m) => (
-                  <button key={m} onClick={() => { setMode(m); setPaidInput(null); }}
-                    className={cx("rounded-md py-2 text-[13px] font-semibold transition-colors", mode === m ? "bg-surface text-ink shadow-sm ring-1 ring-line-2" : "text-ink-2 hover:text-ink")}>
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <label className="flex items-center gap-2 text-[13px] text-ink-2 cursor-pointer select-none">
+              <input type="checkbox" checked={isPayLater} onChange={(e) => setIsPayLater(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
+              Pay Later — customer pays after receiving goods
+            </label>
             {isPayLater ? (
               <div className="rounded-lg border border-warn/40 bg-warn-soft/30 px-3 py-2.5 text-[13px] text-warn">
-                Customer will pay later — {rupees(bill.total)} will be recorded as <strong>Payment Due</strong> on the invoice.
+                {rupees(bill.total)} will be recorded as <strong>Payment Due</strong> on the invoice.
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Amount received ₹">
-                  <Input inputMode="decimal" value={paidInput ?? String(paid)} onChange={(e) => setPaidInput(acceptDecimal(e.target.value, paidInput ?? String(paid)))} onKeyDown={onDecimalKeyDown} />
-                </Field>
-                <div className="flex flex-col justify-end pb-2 text-right text-sm">
-                  {paid < bill.total ? (
-                    <span className="font-semibold text-bad">Short by {rupees(bill.total - paid)}</span>
-                  ) : paid > bill.total ? (
-                    <span className="font-semibold text-good">Return {rupees2(paid - bill.total)}</span>
-                  ) : <span className="text-ink-3">Fully paid</span>}
-                </div>
-              </div>
+              <Field label="Paid by">
+                <PaymentSplitsInput
+                  balance={bill.total}
+                  modes={[...BILL_SPLIT_MODES]}
+                  onSplitsChange={setSplits}
+                />
+              </Field>
             )}
             <Field label="Note on bill (optional)">
               <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Vehicle no., mechanic name…" />
