@@ -94,16 +94,28 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       group by kind, mode
       order by kind, total desc`,
 
-    // Finance cash down payments received on bike sales today — the portion paid in Cash by the buyer directly
+    // Finance cash down payments received on bike sales today — Cash portion only.
+    // When buyer_down_payment_splits is set, sum only the Cash splits; otherwise use the single mode column.
     sql<{ mode: string; total: number }[]>`
-      select coalesce(nullif(d.buyer_down_payment_mode, ''), 'Cash') as mode,
-        coalesce(sum(d.buyer_down_payment), 0) as total
-      from vehicle_invoices d
-      join vehicles v on v.id = d.vehicle_id
-      where d.doc_date = ${date}::date and d.status = 'issued' and d.kind = 'sale' and v.branch_id = ${branchId}
-        and d.buyer_down_payment is not null and d.buyer_down_payment > 0
-        and coalesce(nullif(d.buyer_down_payment_mode, ''), 'Cash') = 'Cash'
-      group by d.buyer_down_payment_mode order by total desc`,
+      select 'Cash' as mode, coalesce(sum(cash_amount), 0) as total
+      from (
+        select
+          case
+            when d.buyer_down_payment_splits is not null and jsonb_array_length(d.buyer_down_payment_splits) > 0
+              then (select coalesce(sum((s->>'amount')::numeric), 0)
+                    from jsonb_array_elements(d.buyer_down_payment_splits) s
+                    where s->>'mode' = 'Cash')
+            when coalesce(nullif(d.buyer_down_payment_mode, ''), 'Cash') = 'Cash'
+              then d.buyer_down_payment::numeric
+            else 0
+          end as cash_amount
+        from vehicle_invoices d
+        join vehicles v on v.id = d.vehicle_id
+        where d.doc_date = ${date}::date and d.status = 'issued' and d.kind = 'sale'
+          and v.branch_id = ${branchId}
+          and d.buyer_down_payment is not null and d.buyer_down_payment > 0
+      ) sub
+      where cash_amount > 0`,
 
     // Bike sale balances collected on this date — from vehicle_due_payments, Cash only
     sql<{ mode: string; total: number }[]>`
