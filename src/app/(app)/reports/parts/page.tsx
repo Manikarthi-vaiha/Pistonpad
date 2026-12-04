@@ -14,10 +14,10 @@ import { Tile } from "../Tile";
 export const metadata: Metadata = { title: "Spare parts report" };
 
 export default async function PartsReportPage({ searchParams }: PageProps<"/reports/parts">) {
-  await requireUser("owner");
+  const user = await requireUser("owner");
   const range = reportRange(await searchParams);
   const { from, to } = range;
-  const r = await salesReport(from, to);
+  const r = await salesReport(from, to, user.branchId);
   const s = r.summary;
   const profit = r.grossProfit;
   const net = r.netProfit;

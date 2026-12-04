@@ -18,6 +18,9 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
   const monthStart = isoDate(new Date(now.getFullYear(), now.getMonth(), 1));
   const from30 = isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29));
 
+  const bf = user.branchId != null ? sql`and branch_id = ${user.branchId}` : sql``;
+  const bfWhere = user.branchId != null ? sql`where branch_id = ${user.branchId}` : sql``;
+
   const [[kpi], series, recent, low, [lowCount], top, parts, collected, bikes, [bikeAlerts], month] = await Promise.all([
     sql<{ today: number; today_n: number; month: number; month_n: number; month_profit: number; dues: number; due_n: number; month_expenses: number }[]>`
       select
@@ -26,35 +29,35 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
         coalesce(sum(total) filter (where invoice_date >= ${monthStart}), 0) as month,
         count(*) filter (where invoice_date >= ${monthStart})::int as month_n,
         coalesce(sum(taxable - cost_total) filter (where invoice_date >= ${monthStart}), 0) as month_profit,
-        (select coalesce(sum(total - amount_paid), 0) from invoices where status in ('due','partial')) as dues,
-        (select count(*)::int from invoices where status in ('due','partial')) as due_n,
-        (select coalesce(sum(amount), 0) from expenses where expense_date >= ${monthStart} and business = 'parts') as month_expenses
-      from invoices where invoice_date >= least(${monthStart}::date, ${today}::date) and status <> 'cancelled'`,
+        (select coalesce(sum(total - amount_paid), 0) from invoices where status in ('due','partial') ${bf}) as dues,
+        (select count(*)::int from invoices where status in ('due','partial') ${bf}) as due_n,
+        (select coalesce(sum(amount), 0) from expenses where expense_date >= ${monthStart} and business = 'parts' ${bf}) as month_expenses
+      from invoices where invoice_date >= least(${monthStart}::date, ${today}::date) and status <> 'cancelled' ${bf}`,
     sql<{ date: string; value: number }[]>`
       select to_char(d, 'YYYY-MM-DD') as date, coalesce(sum(i.total), 0) as value
       from generate_series(${from30}::date, ${today}::date, '1 day') d
-      left join invoices i on i.invoice_date = d::date and i.status <> 'cancelled'
+      left join invoices i on i.invoice_date = d::date and i.status <> 'cancelled' ${bf}
       group by d order by d`,
     sql<{ id: number; invoice_no: string; customer_name: string; total: number; status: string; created_at: Date; payment_mode: string }[]>`
       select id, invoice_no, customer_name, total, status, created_at, payment_mode
-      from invoices order by invoice_date desc, id desc limit 7`,
+      from invoices ${bfWhere} order by invoice_date desc, id desc limit 7`,
     sql<{ id: number; sku: string; name: string; stock: number; reorder_level: number }[]>`
       select id, sku, name, stock, reorder_level from products
-      where active and stock <= reorder_level order by stock, id limit 7`,
-    sql<{ n: number }[]>`select count(*)::int as n from (select 1 from products where active and stock <= reorder_level limit 10001) x`,
+      where active and stock <= reorder_level ${bf} order by stock, id limit 7`,
+    sql<{ n: number }[]>`select count(*)::int as n from (select 1 from products where active and stock <= reorder_level ${bf} limit 10001) x`,
     sql<{ product_id: number; name: string; sku: string; qty: number; amount: number }[]>`
       select it.product_id, min(it.name) as name, min(it.sku) as sku, sum(it.qty)::int as qty, sum(it.taxable) as amount
       from invoice_items it join invoices i on i.id = it.invoice_id
-      where i.invoice_date >= ${monthStart} and i.status <> 'cancelled'
+      where i.invoice_date >= ${monthStart} and i.status <> 'cancelled' ${bf}
       group by it.product_id order by amount desc limit 6`,
-    estimatedProductCount(),
-    collectionsReport(today, today),
-    vehicleSummary(),
+    estimatedProductCount(user.branchId),
+    collectionsReport(today, today, user.branchId),
+    vehicleSummary(user.branchId),
     sql<{ loans: number; fines: number }[]>`
       select count(*) filter (where loan_status in ('active', 'closed'))::int as loans,
-             (select count(distinct vehicle_id)::int from vehicle_fines f join vehicles x on x.id = f.vehicle_id where f.status = 'pending' and x.status <> 'sold') as fines
-      from vehicles where status <> 'sold'`,
-    owner ? combinedReport(monthStart, today) : null,
+             (select count(distinct vehicle_id)::int from vehicle_fines f join vehicles x on x.id = f.vehicle_id where f.status = 'pending' and x.status <> 'sold' ${bf}) as fines
+      from vehicles where status <> 'sold' ${bf}`,
+    owner ? combinedReport(monthStart, today, user.branchId) : null,
   ]);
   const todayMethods = collected.methods.filter((m) => m.received || m.expenses || m.mode === "Cash" || m.mode === "UPI");
   const cashNet = collected.methods.find((m) => m.mode === "Cash")?.net ?? 0;

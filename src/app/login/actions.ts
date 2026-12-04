@@ -19,8 +19,19 @@ export async function login(_: LoginState, form: FormData): Promise<LoginState> 
   const ok = u && u.active && (await bcrypt.compare(password, u.password_hash));
   if (!ok) return { error: "That username and password don't match. Check them and try again.", username, attempt: Date.now() };
 
+  // Resolve the starting branchId: staff → their assigned branch; owner → first active branch.
+  let branchId: number | null = null;
+  if (u.role === "staff") {
+    const [ub] = await sql<{ branch_id: number }[]>`
+      select branch_id from user_branches where user_id = ${u.id} limit 1`;
+    branchId = ub?.branch_id ?? null;
+  } else {
+    const [b] = await sql<{ id: number }[]>`select id from branches where active order by id limit 1`;
+    branchId = b?.id ?? null;
+  }
+
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, await signSession({ uid: u.id, name: u.name, role: u.role }), {
+  jar.set(SESSION_COOKIE, await signSession({ uid: u.id, name: u.name, role: u.role, branchId }), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",

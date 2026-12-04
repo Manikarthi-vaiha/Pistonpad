@@ -35,6 +35,7 @@ export type ProductFilter = {
   onlyInactive?: boolean; // disabled parts only
   after?: number; // keyset cursor: last id of previous page
   limit?: number;
+  branchId?: number | null; // null = all branches (owner cross-branch view)
 };
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => "\\" + c);
@@ -62,6 +63,7 @@ export async function searchProducts(f: ProductFilter) {
   if (f.stock === "low") conds.push(sql`p.stock <= p.reorder_level`);
   if (f.stock === "in") conds.push(sql`p.stock > 0`);
   if (f.after) conds.push(sql`p.id < ${f.after}`);
+  if (f.branchId != null) conds.push(sql`p.branch_id = ${f.branchId}`);
   const where = conds.reduce((a, c) => sql`${a} and ${c}`);
 
   // Exact part-number hit goes to the top of the first page.
@@ -103,8 +105,12 @@ export async function searchProducts(f: ProductFilter) {
   return { rows: page, nextCursor: hasMore ? page[page.length - 1].id : null };
 }
 
-/** Fast approximate row count from planner statistics (exact count(*) on millions of rows is slow). */
-export async function estimatedProductCount() {
+/** Fast approximate row count. When branchId is set, does an exact count for that branch. */
+export async function estimatedProductCount(branchId?: number | null) {
+  if (branchId != null) {
+    const [c] = await sql<{ n: number }[]>`select count(*)::bigint as n from products where branch_id = ${branchId}`;
+    return c.n;
+  }
   const [r] = await sql<{ n: number }[]>`select greatest(reltuples, 0)::bigint as n from pg_class where oid = 'products'::regclass`;
   if (r && r.n > 0) return r.n;
   const [c] = await sql<{ n: number }[]>`select count(*)::bigint as n from products`;

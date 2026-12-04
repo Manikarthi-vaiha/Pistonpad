@@ -12,13 +12,14 @@ export const metadata: Metadata = { title: "Invoices" };
 const PAGE = 50;
 
 export default async function InvoicesPage({ searchParams }: PageProps<"/invoices">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
   const q = one("q").trim(), status = one("status"), from = one("from"), to = one("to");
   const after = /^\d+$/.test(one("after")) ? Number(one("after")) : 0;
 
   const conds = [sql`true`];
+  if (user.branchId != null) conds.push(sql`branch_id = ${user.branchId}`);
   if (q) conds.push(sql`(invoice_no ilike ${"%" + q + "%"} or customer_name ilike ${"%" + q + "%"} or customer_phone like ${q + "%"})`);
   if (status === "unpaid") conds.push(sql`status in ('due','partial')`);
   else if (["paid", "cancelled"].includes(status)) conds.push(sql`status = ${status}`);

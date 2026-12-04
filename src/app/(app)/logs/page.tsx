@@ -22,7 +22,7 @@ const ENTITY_COLORS: Record<string, "info" | "primary" | "good" | "bad" | "neutr
 const PAGE = 100;
 
 export default async function LogsPage({ searchParams }: PageProps<"/logs">) {
-  await requireUser("owner");
+  const user = await requireUser("owner");
   const sp = await searchParams;
   const now = new Date();
   const ok = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -33,17 +33,18 @@ export default async function LogsPage({ searchParams }: PageProps<"/logs">) {
   const offset = (page - 1) * PAGE;
 
   const entityFilter = entity ? sql`and entity_type = ${entity}` : sql``;
+  const branchFilter = user.branchId != null ? sql`and branch_id = ${user.branchId}` : sql``;
 
   const [rows, [{ total }], users, entities] = await Promise.all([
     sql<{ id: number; entity_type: string; entity_id: number | null; action: string; summary: string; user_name: string | null; created_at: string }[]>`
       select id, entity_type, entity_id, action, summary, user_name,
              to_char(created_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') as created_at
       from audit_logs
-      where created_at::date between ${from} and ${to} ${entityFilter}
+      where created_at::date between ${from} and ${to} ${entityFilter} ${branchFilter}
       order by id desc limit ${PAGE} offset ${offset}`,
     sql<{ total: number }[]>`
       select count(*)::int as total from audit_logs
-      where created_at::date between ${from} and ${to} ${entityFilter}`,
+      where created_at::date between ${from} and ${to} ${entityFilter} ${branchFilter}`,
     sql<{ user_name: string }[]>`
       select distinct user_name from audit_logs where user_name is not null order by user_name`,
     sql<{ entity_type: string }[]>`

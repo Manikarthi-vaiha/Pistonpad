@@ -17,10 +17,10 @@ import { Tile } from "../Tile";
 export const metadata: Metadata = { title: "Used bikes report" };
 
 export default async function VehiclesReportPage({ searchParams }: PageProps<"/reports/vehicles">) {
-  await requireUser("owner");
+  const user = await requireUser("owner");
   const range = reportRange(await searchParams);
   const { from, to } = range;
-  const [r, finance] = await Promise.all([vehicleReport(from, to), financeSummary()]);
+  const [r, finance] = await Promise.all([vehicleReport(from, to, user.branchId), financeSummary(user.branchId)]);
   const under = finance.find((f) => f.key === "under")!;
   const servicedBikes = new Set(r.services.filter((x) => Number(x.cost) > 0).map((x) => x.vehicle_id)).size;
   const csv = (type: string) => `/api/reports/export?type=${type}&from=${from}&to=${to}`;

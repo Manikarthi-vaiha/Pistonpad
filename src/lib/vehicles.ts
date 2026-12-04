@@ -42,7 +42,7 @@ export type VehiclePart = {
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => "\\" + c);
 
 /** Vehicle list with keyset paging. Words match reg no, bike, owner, phone, chassis or engine number. */
-export async function searchVehicles(f: { q?: string; status?: string; budget?: string; finance?: string; after?: number; limit?: number }) {
+export async function searchVehicles(f: { q?: string; status?: string; budget?: string; finance?: string; after?: number; limit?: number; branchId?: number | null }) {
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
   const words = (f.q ?? "").toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0, 6);
   const conds = [sql`true`];
@@ -59,6 +59,7 @@ export async function searchVehicles(f: { q?: string; status?: string; budget?: 
   const fin = FINANCE_FILTERS.find((x) => x.key === f.finance);
   if (fin) conds.push(sql`v.loan_status in ${sql(fin.statuses)}`);
   if (f.after) conds.push(sql`v.id < ${f.after}`);
+  if (f.branchId != null) conds.push(sql`v.branch_id = ${f.branchId}`);
   const where = conds.reduce((a, c) => sql`${a} and ${c}`);
 
   const rows = await sql<VehicleRow[]>`
@@ -134,7 +135,8 @@ export const bikeCost = () => sql`
                case when v.loan_paid_by = 'buyer' then coalesce(v.loan_closure_amount, 0) else 0 end as buyer_loan) l`;
 
 /** Headline numbers for the vehicles page. */
-export async function vehicleSummary() {
+export async function vehicleSummary(branchId?: number | null) {
+  const branchFilter = branchId != null ? sql`where v.branch_id = ${branchId}` : sql``;
   const [s] = await sql<{ available: number; reserved: number; in_service: number; invested: number; asking: number; sold_month: number; profit_month: number; docs_due: number }[]>`
     select
       count(*) filter (where v.status <> 'sold')::int as available,
@@ -145,27 +147,29 @@ export async function vehicleSummary() {
       count(*) filter (where v.status = 'sold' and v.sold_on >= date_trunc('month', current_date))::int as sold_month,
       coalesce(sum(v.sold_price - c.total) filter (where v.status = 'sold' and v.sold_on >= date_trunc('month', current_date)), 0) as profit_month,
       count(*) filter (where v.status <> 'sold' and (v.insurance_valid_till < current_date + 15 or v.puc_valid_till < current_date + 15))::int as docs_due
-    from vehicles v cross join lateral (${bikeCost()}) c`;
+    from vehicles v cross join lateral (${bikeCost()}) c ${branchFilter}`;
   return s;
 }
 
 /** How many unsold bikes fall in each budget band (by our asking price). */
-export async function budgetCounts() {
+export async function budgetCounts(branchId?: number | null) {
+  const branchFilter = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
   const [r] = await sql<Record<string, number>[]>`
     select ${sql.unsafe(BUDGETS.map((b, i) =>
       `count(*) filter (where our_price >= ${b.min}${b.max == null ? "" : ` and our_price < ${b.max}`})::int as b${i}`).join(", "))}
-    from vehicles where status <> 'sold'`;
+    from vehicles where status <> 'sold' ${branchFilter}`;
   return Object.fromEntries(BUDGETS.map((b, i) => [b.key, r[`b${i}`] ?? 0])) as Record<string, number>;
 }
 
 /** Unsold bikes per finance category, with the financiers involved and what it would take to clear them. */
-export async function financeSummary() {
+export async function financeSummary(branchId?: number | null) {
+  const branchFilter = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
   const rows = await sql<{ loan_status: string; financier: string; n: number; to_close: number; shop_pays: number; buyer_pays: number }[]>`
     select loan_status, coalesce(nullif(hypothecation, ''), '') as financier, count(*)::int as n,
            coalesce(sum(loan_closure_amount), 0) as to_close,
            coalesce(sum(loan_closure_amount) filter (where loan_paid_by = 'shop'), 0) as shop_pays,
            coalesce(sum(loan_closure_amount) filter (where loan_paid_by = 'buyer'), 0) as buyer_pays
-    from vehicles where status <> 'sold' group by 1, 2 order by n desc`;
+    from vehicles where status <> 'sold' ${branchFilter} group by 1, 2 order by n desc`;
   return FINANCE_FILTERS.map((f) => {
     const mine = rows.filter((r) => f.statuses.includes(r.loan_status));
     return {

@@ -3,8 +3,9 @@ import { sql } from "./db";
 import { REFURB_KINDS } from "./regno";
 import { bikeCost } from "./vehicles";
 
-export async function salesReport(from: string, to: string) {
-  const range = sql`i.invoice_date between ${from} and ${to} and i.status <> 'cancelled'`;
+export async function salesReport(from: string, to: string, branchId?: number | null) {
+  const bf = branchId != null ? sql`and i.branch_id = ${branchId}` : sql``;
+  const range = sql`i.invoice_date between ${from} and ${to} and i.status <> 'cancelled' ${bf}`;
   const [[summary], daily, modes, gst, b2b, topParts, brands, categories, expenses, priceTypes, [outside], outsideParts] = await Promise.all([
     sql<{ bills: number; total: number; taxable: number; cgst: number; sgst: number; igst: number; cost: number; paid: number; discount: number; cancelled: number }[]>`
       select count(*)::int as bills, coalesce(sum(total), 0) as total, coalesce(sum(taxable), 0) as taxable,
@@ -71,8 +72,11 @@ export const PAYMENT_METHODS = ["Cash", "UPI", "Card", "Bank", "Cheque"] as cons
  * (the money is treated as returned). Used-bike sales count on their sale day, by how the buyer paid.
  * Expenses paid by each method are shown alongside.
  */
-export async function collectionsReport(from: string, to: string) {
-  const live = sql`p.paid_on between ${from} and ${to} and i.status <> 'cancelled'`;
+export async function collectionsReport(from: string, to: string, branchId?: number | null) {
+  const bf = branchId != null ? sql`and i.branch_id = ${branchId}` : sql``;
+  const vbf = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
+  const ebf = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
+  const live = sql`p.paid_on between ${from} and ${to} and i.status <> 'cancelled' ${bf}`;
   const [byMode, daily, expensesByMode, bikesByMode, bikesDaily] = await Promise.all([
     sql<{ mode: string; total: number; n: number; at_billing: number; collected_later: number }[]>`
       select p.mode, sum(p.amount) as total, count(*)::int as n,
@@ -86,13 +90,13 @@ export async function collectionsReport(from: string, to: string) {
       where ${live} group by 1, 2 order by 1 desc`,
     sql<{ mode: string; total: number }[]>`
       select payment_mode as mode, sum(amount) as total from expenses
-      where expense_date between ${from} and ${to} group by 1`,
+      where expense_date between ${from} and ${to} ${ebf} group by 1`,
     sql<{ mode: string; total: number; n: number }[]>`
       select coalesce(nullif(sold_payment_mode, ''), 'Not recorded') as mode, sum(sold_price - case when loan_paid_by = 'buyer' then coalesce(loan_closure_amount, 0) else 0 end) as total, count(*)::int as n
-      from vehicles where status = 'sold' and sold_on between ${from} and ${to} group by 1`,
+      from vehicles where status = 'sold' and sold_on between ${from} and ${to} ${vbf} group by 1`,
     sql<{ date: string; mode: string; total: number }[]>`
       select to_char(sold_on, 'YYYY-MM-DD') as date, coalesce(nullif(sold_payment_mode, ''), 'Not recorded') as mode, sum(sold_price - case when loan_paid_by = 'buyer' then coalesce(loan_closure_amount, 0) else 0 end) as total
-      from vehicles where status = 'sold' and sold_on between ${from} and ${to} group by 1, 2`,
+      from vehicles where status = 'sold' and sold_on between ${from} and ${to} ${vbf} group by 1, 2`,
   ]);
 
   const known = new Set<string>(PAYMENT_METHODS);
@@ -134,8 +138,11 @@ export type BikeSale = {
 };
 
 /** Used-bike business for a period: bikes sold (with full cost and profit), bought, money spent on them, stock now. */
-export async function vehicleReport(from: string, to: string) {
-  const soldIn = sql`v.status = 'sold' and v.sold_on between ${from} and ${to}`;
+export async function vehicleReport(from: string, to: string, branchId?: number | null) {
+  const vbf = branchId != null ? sql`and v.branch_id = ${branchId}` : sql``;
+  const ebf = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
+  const vbf2 = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
+  const soldIn = sql`v.status = 'sold' and v.sold_on between ${from} and ${to} ${vbf}`;
   // A loan closure the shop paid counts as purchase spend on the day the loan was closed (or the purchase day if not recorded).
   const paidLoan = sql`loan_paid_by = 'shop' and loan_status <> 'active' and loan_closure_amount > 0`;
   const loanDay = sql`coalesce(loan_closed_on, purchase_date)`;
@@ -160,18 +167,19 @@ export async function vehicleReport(from: string, to: string) {
              count(*) filter (where ${paidLoan} and ${loanDay} between ${from} and ${to})::int as loans,
              coalesce(sum(purchase_price) filter (where purchase_date between ${from} and ${to}), 0)
                + coalesce(sum(loan_closure_amount) filter (where ${paidLoan} and ${loanDay} between ${from} and ${to}), 0) as spent
-      from vehicles`,
+      from vehicles where true ${vbf2}`,
     sql<{ spent: number; jobs: number }[]>`
-      select coalesce(sum(cost), 0) as spent, count(*) filter (where cost > 0)::int as jobs from vehicle_events
-      where event_date between ${from} and ${to} and kind in ${sql(REFURB_KINDS)}`,
+      select coalesce(sum(e.cost), 0) as spent, count(*) filter (where e.cost > 0)::int as jobs
+      from vehicle_events e join vehicles v on v.id = e.vehicle_id
+      where e.event_date between ${from} and ${to} and e.kind in ${sql(REFURB_KINDS)} ${vbf}`,
     sql<{ n: number; invested: number; asking: number; aged: number; aged_value: number }[]>`
       select count(*)::int as n, coalesce(sum(c.cash), 0) as invested, coalesce(sum(v.our_price), 0) as asking,
              count(*) filter (where v.purchase_date < current_date - 60)::int as aged,
              coalesce(sum(c.cash) filter (where v.purchase_date < current_date - 60), 0) as aged_value
-      from vehicles v cross join lateral (${bikeCost()}) c where v.status <> 'sold'`,
+      from vehicles v cross join lateral (${bikeCost()}) c where v.status <> 'sold' ${vbf}`,
     sql<{ label: string; value: number; n: number }[]>`
       select category as label, sum(amount) as value, count(*)::int as n from expenses
-      where expense_date between ${from} and ${to} and business = 'vehicles' group by 1 order by 2 desc`,
+      where expense_date between ${from} and ${to} and business = 'vehicles' ${ebf} group by 1 order by 2 desc`,
     // One row per month in the range: bikes bought, serviced and sold.
     sql<{ month: string; bought: number; bought_spend: number; loan_spend: number; serviced: number; jobs: number; service_spend: number; sold: number; sales: number; profit: number }[]>`
       with months as (
@@ -179,35 +187,35 @@ export async function vehicleReport(from: string, to: string) {
         from generate_series(date_trunc('month', ${from}::date), date_trunc('month', ${to}::date), '1 month') g(m)
       )
       select month,
-        (select count(*)::int from vehicles where purchase_date between a and b) as bought,
-        (select coalesce(sum(purchase_price), 0) from vehicles where purchase_date between a and b) as bought_spend,
-        (select coalesce(sum(loan_closure_amount), 0) from vehicles where ${paidLoan} and ${loanDay} between a and b) as loan_spend,
-        (select count(distinct vehicle_id)::int from vehicle_events where kind in ${sql(REFURB_KINDS)} and cost > 0 and event_date between a and b) as serviced,
-        (select count(*)::int from vehicle_events where kind in ${sql(REFURB_KINDS)} and cost > 0 and event_date between a and b) as jobs,
-        (select coalesce(sum(cost), 0) from vehicle_events where kind in ${sql(REFURB_KINDS)} and event_date between a and b) as service_spend,
-        (select count(*)::int from vehicles where status = 'sold' and sold_on between a and b) as sold,
-        (select coalesce(sum(sold_price), 0) from vehicles where status = 'sold' and sold_on between a and b) as sales,
+        (select count(*)::int from vehicles where purchase_date between a and b ${vbf2}) as bought,
+        (select coalesce(sum(purchase_price), 0) from vehicles where purchase_date between a and b ${vbf2}) as bought_spend,
+        (select coalesce(sum(loan_closure_amount), 0) from vehicles where ${paidLoan} and ${loanDay} between a and b ${vbf2}) as loan_spend,
+        (select count(distinct e.vehicle_id)::int from vehicle_events e join vehicles v on v.id = e.vehicle_id where e.kind in ${sql(REFURB_KINDS)} and e.cost > 0 and e.event_date between a and b ${vbf}) as serviced,
+        (select count(*)::int from vehicle_events e join vehicles v on v.id = e.vehicle_id where e.kind in ${sql(REFURB_KINDS)} and e.cost > 0 and e.event_date between a and b ${vbf}) as jobs,
+        (select coalesce(sum(e.cost), 0) from vehicle_events e join vehicles v on v.id = e.vehicle_id where e.kind in ${sql(REFURB_KINDS)} and e.event_date between a and b ${vbf}) as service_spend,
+        (select count(*)::int from vehicles where status = 'sold' and sold_on between a and b ${vbf2}) as sold,
+        (select coalesce(sum(sold_price), 0) from vehicles where status = 'sold' and sold_on between a and b ${vbf2}) as sales,
         (select coalesce(sum(v.sold_price - c.total), 0) from vehicles v cross join lateral (${bikeCost()}) c
-          where v.status = 'sold' and v.sold_on between a and b) as profit
+          where v.status = 'sold' and v.sold_on between a and b ${vbf}) as profit
       from months order by month desc`,
     sql<{ id: number; reg_no: string; make: string; model: string; purchase_date: string; purchased_from: string; purchase_price: number | null; status: string; loan: number; payer: string; financier: string; loan_status: string }[]>`
       select id, reg_no, make, model, to_char(purchase_date, 'YYYY-MM-DD') as purchase_date, purchased_from, purchase_price, status,
              case when loan_paid_by in ('shop', 'buyer') then coalesce(loan_closure_amount, 0) else 0 end as loan, loan_paid_by as payer,
              hypothecation as financier, loan_status
-      from vehicles where purchase_date between ${from} and ${to} order by purchase_date desc, id desc limit 500`,
+      from vehicles where purchase_date between ${from} and ${to} ${vbf2} order by purchase_date desc, id desc limit 500`,
     sql<{ id: number; vehicle_id: number; reg_no: string; make: string; model: string; event_date: string; kind: string; title: string; cost: number }[]>`
       select e.id, e.vehicle_id, v.reg_no, v.make, v.model, to_char(e.event_date, 'YYYY-MM-DD') as event_date, e.kind, e.title, e.cost
       from vehicle_events e join vehicles v on v.id = e.vehicle_id
-      where e.kind in ${sql(REFURB_KINDS)} and e.event_date between ${from} and ${to}
+      where e.kind in ${sql(REFURB_KINDS)} and e.event_date between ${from} and ${to} ${vbf}
       order by e.event_date desc, e.id desc limit 500`,
     sql<{ n: number; value: number }[]>`
       select count(*)::int as n, coalesce(sum(sold_price), 0) as value from vehicles
-      where status = 'sold' and sold_on between ${from} and ${to} and sold_payment_mode = 'Finance'`,
+      where status = 'sold' and sold_on between ${from} and ${to} and sold_payment_mode = 'Finance' ${vbf2}`,
     // Loans the shop agreed to clear but hasn't paid yet: money we owe financiers right now (not tied to the date range).
     sql<{ id: number; reg_no: string; make: string; model: string; financier: string; amount: number; status: string; purchase_date: string | null }[]>`
       select id, reg_no, make, model, hypothecation as financier, coalesce(loan_closure_amount, 0) as amount, status,
              to_char(purchase_date, 'YYYY-MM-DD') as purchase_date
-      from vehicles where loan_paid_by = 'shop' and loan_status = 'active' order by purchase_date nulls last, id`,
+      from vehicles where loan_paid_by = 'shop' and loan_status = 'active' ${vbf2} order by purchase_date nulls last, id`,
   ]);
   const sum = (k: "sold_price" | "cost" | "profit" | "refurb" | "loan") => sales.reduce((a, x) => a + Number(x[k]), 0);
   const revenue = sum("sold_price"), cost = sum("cost"), profit = sum("profit");
@@ -235,17 +243,18 @@ export async function vehicleReport(from: string, to: string) {
 }
 
 /** Both businesses side by side, plus shared costs, for one period. */
-export async function combinedReport(from: string, to: string) {
+export async function combinedReport(from: string, to: string, branchId?: number | null) {
+  const bf = branchId != null ? sql`and branch_id = ${branchId}` : sql``;
   const [[parts], [bikes], expenses] = await Promise.all([
     sql<{ bills: number; sales: number; taxable: number; cost: number }[]>`
       select count(*)::int as bills, coalesce(sum(total), 0) as sales, coalesce(sum(taxable), 0) as taxable, coalesce(sum(cost_total), 0) as cost
-      from invoices where invoice_date between ${from} and ${to} and status <> 'cancelled'`,
+      from invoices where invoice_date between ${from} and ${to} and status <> 'cancelled' ${bf}`,
     sql<{ n: number; sales: number; cost: number }[]>`
       select count(*)::int as n, coalesce(sum(v.sold_price), 0) as sales, coalesce(sum(c.total), 0) as cost
-      from vehicles v cross join lateral (${bikeCost()}) c where v.status = 'sold' and v.sold_on between ${from} and ${to}`,
+      from vehicles v cross join lateral (${bikeCost()}) c where v.status = 'sold' and v.sold_on between ${from} and ${to} ${bf}`,
     sql<{ business: string; category: string; value: number }[]>`
       select business, category, sum(amount) as value from expenses
-      where expense_date between ${from} and ${to} group by 1, 2 order by 3 desc`,
+      where expense_date between ${from} and ${to} ${bf} group by 1, 2 order by 3 desc`,
   ]);
   const exp = (b: string) => expenses.filter((e) => e.business === b);
   const total = (b: string) => exp(b).reduce((a, e) => a + Number(e.value), 0);

@@ -12,10 +12,10 @@ import { Tile } from "./Tile";
 export const metadata: Metadata = { title: "Reports" };
 
 export default async function CombinedReportPage({ searchParams }: PageProps<"/reports">) {
-  await requireUser("owner");
+  const user = await requireUser("owner");
   const range = reportRange(await searchParams);
   const { from, to } = range;
-  const r = await combinedReport(from, to);
+  const r = await combinedReport(from, to, user.branchId);
   const money = (n: number) => <span className={cx(n < 0 && "text-bad")}>{rupees2(n)}</span>;
 
   // Rows of the side-by-side statement: [label, parts, bikes, indent?, strong?]

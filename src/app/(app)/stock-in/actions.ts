@@ -30,15 +30,15 @@ export async function savePurchase(data: z.infer<typeof input>): Promise<{ ok: t
       }
       const total = r2(d.items.reduce((s, i) => s + i.qty * i.cost, 0));
       const [p] = await tx<{ id: number }[]>`
-        insert into purchases (supplier_id, supplier_name, bill_ref, purchase_date, total, user_id)
-        values (${supplierId}, ${d.supplier}, ${d.billRef}, ${d.date}, ${total}, ${user.uid}) returning id`;
+        insert into purchases (supplier_id, supplier_name, bill_ref, purchase_date, total, user_id, branch_id)
+        values (${supplierId}, ${d.supplier}, ${d.billRef}, ${d.date}, ${total}, ${user.uid}, ${user.branchId ?? 1}) returning id`;
       await tx`insert into purchase_items ${tx(d.items.map((i) => ({ purchase_id: p.id, product_id: i.productId, qty: i.qty, cost: i.cost })))}`;
       const byProduct = new Map<number, number>();
       for (const i of d.items) byProduct.set(i.productId, (byProduct.get(i.productId) ?? 0) + i.qty);
       const ids = [...byProduct.keys()].sort((a, b) => a - b);
       await tx`select id from products where id = any(${ids}::bigint[]) order by id for update`;
       await applyStock(tx, ids.map((id) => ({ id, change: byProduct.get(id)! })), "purchase", p.id, user.uid,
-        [d.supplier, d.billRef].filter(Boolean).join(" · "));
+        [d.supplier, d.billRef].filter(Boolean).join(" · "), user.branchId ?? 1);
       if (d.updateCost && user.role === "owner") {
         const items = d.items.filter((i) => i.cost > 0);
         if (items.length) {

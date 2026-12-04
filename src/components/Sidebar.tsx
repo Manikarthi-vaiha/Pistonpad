@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import {
-  Activity, BarChart3, Banknote, Bike, Boxes, Building2, ChevronLeft, ChevronRight,
-  FileText, LayoutDashboard, LifeBuoy, LogOut, Menu, PackagePlus, PieChart,
+  Activity, BarChart3, Banknote, Bike, Boxes, Building2, ChevronDown, ChevronLeft, ChevronRight,
+  FileText, Landmark, LayoutDashboard, LifeBuoy, LogOut, Menu, PackagePlus, PieChart,
   Plus, ReceiptIndianRupee, ReceiptText, Settings, Upload, Users, Wallet, X,
 } from "lucide-react";
+import { switchBranch, switchToAllBranches } from "@/app/(app)/settings/branches/actions";
 import { Logo } from "./Logo";
 import { cx } from "./ui";
 import { logout } from "@/app/login/actions";
@@ -39,6 +40,7 @@ const NAV: { section: string; dot?: string; items: Item[] }[] = [
       { href: "/vehicles", label: "Bikes", icon: Bike },
       { href: "/vehicles/new", label: "Add bike", icon: Plus },
       { href: "/vehicles/documents", label: "Invoices & receipts", icon: ReceiptText },
+      { href: "/floats", label: "Cash floats", icon: Landmark, owner: true },
       { href: "/finance", label: "Finance companies", icon: Building2, owner: true },
       { href: "/reports/vehicles", label: "Bikes report", icon: BarChart3, owner: true },
     ],
@@ -50,6 +52,7 @@ const NAV: { section: string; dot?: string; items: Item[] }[] = [
       { href: "/collections", label: "Money received", icon: Banknote, owner: true },
       { href: "/reports", label: "All reports", icon: PieChart, owner: true },
       { href: "/logs", label: "Activity log", icon: Activity, owner: true },
+      { href: "/settings/branches", label: "Branches", icon: Building2, owner: true },
       { href: "/settings", label: "Settings", icon: Settings, owner: true },
       { href: "/help", label: "Help · உதவி", icon: LifeBuoy },
     ],
@@ -58,14 +61,31 @@ const NAV: { section: string; dot?: string; items: Item[] }[] = [
 const ALL_HREFS = NAV.flatMap((g) => g.items.map((i) => i.href));
 
 export function Sidebar({
-  user, shopName, logoUrl, collapsed = false, onToggle,
+  user, shopName, logoUrl, branches = [], collapsed = false, onToggle,
 }: {
-  user: { name: string; role: string }; shopName: string; logoUrl: string | null;
-  collapsed?: boolean; onToggle?: () => void;
+  user: { name: string; role: string; branchId: number | null };
+  shopName: string;
+  logoUrl: string | null;
+  branches?: { id: number; name: string }[];
+  collapsed?: boolean;
+  onToggle?: () => void;
 }) {
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(false);
+  const [, startTransition] = useTransition();
+
+  const activeBranch = branches.find((b) => b.id === user.branchId);
+
+  function handleSwitchBranch(id: number | null) {
+    setBranchOpen(false);
+    startTransition(async () => {
+      if (id === null) await switchToAllBranches();
+      else await switchBranch(id);
+      router.refresh();
+    });
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F2" && !path.startsWith("/billing")) {
@@ -190,41 +210,82 @@ export function Sidebar({
         collapsed ? "w-16" : "w-64",
       )}>
         {/* Header: logo + shop info + collapse toggle */}
-        <div className={cx("relative flex items-start pt-5 pb-2", collapsed ? "flex-col items-center px-0" : "px-5")}>
+        <div className={cx("flex flex-col pt-5 pb-2", collapsed ? "items-center px-2" : "px-5")}>
           {!collapsed && (
             <>
-              <div className="flex-1 min-w-0">
-                <Logo tone="dark" />
-                <div className="mt-4 flex items-center gap-3 rounded-xl bg-white/[0.04] p-2.5 ring-1 ring-white/5">
-                  {logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-full" />
-                  ) : null}
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-semibold text-white">{shopName}</p>
-                    <p className="text-[11px] text-side-ink/70">Your shop</p>
-                  </div>
+              {/* Logo row with collapse button trailing */}
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0"><Logo tone="dark" /></div>
+                {onToggle && (
+                  <button
+                    onClick={onToggle}
+                    title="Collapse sidebar"
+                    aria-label="Collapse sidebar"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/10 text-side-ink hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="mt-4 flex items-center gap-3 rounded-xl bg-white/[0.04] p-2.5 ring-1 ring-white/5">
+                {logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-full" />
+                ) : null}
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-white">{shopName}</p>
+                  <p className="text-[11px] text-side-ink/70">Your shop</p>
                 </div>
               </div>
+              {user.role === "owner" && branches.length > 0 && (
+                <div className="relative mt-2">
+                  <button
+                    onClick={() => setBranchOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-3 py-2 text-[12px] font-medium text-side-ink hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <span className="truncate">{activeBranch ? activeBranch.name : "All branches"}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  </button>
+                  {branchOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border border-white/10 bg-side shadow-lg overflow-hidden">
+                      <button
+                        onClick={() => handleSwitchBranch(null)}
+                        className={cx("flex w-full items-center px-3 py-2 text-[12px] hover:bg-white/10 transition-colors", !activeBranch ? "text-primary font-semibold" : "text-side-ink")}
+                      >
+                        All branches
+                      </button>
+                      {branches.map((b) => (
+                        <button
+                          key={b.id}
+                          onClick={() => handleSwitchBranch(b.id)}
+                          className={cx("flex w-full items-center px-3 py-2 text-[12px] hover:bg-white/10 transition-colors", b.id === user.branchId ? "text-primary font-semibold" : "text-side-ink")}
+                        >
+                          {b.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
-          {collapsed && logoUrl && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={logoUrl} alt="" className="h-8 w-8 rounded-full mb-1" />
-          )}
-          {/* Collapse / expand toggle */}
-          {onToggle && (
-            <button
-              onClick={onToggle}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className={cx(
-                "flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-side text-side-ink hover:bg-white/10 hover:text-white transition-colors",
-                collapsed ? "mt-2" : "absolute right-[-14px] top-5 z-10",
+          {collapsed && (
+            <div className="flex items-center justify-center gap-1">
+              {logoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logoUrl} alt="" className="h-8 w-8 rounded-full shrink-0" />
               )}
-            >
-              {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
-            </button>
+              {onToggle && (
+                <button
+                  onClick={onToggle}
+                  title="Expand sidebar"
+                  aria-label="Expand sidebar"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/10 text-side-ink hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           )}
         </div>
         {collapsed ? navCollapsed : navFull}
@@ -242,6 +303,38 @@ export function Sidebar({
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {user.role === "owner" && branches.length > 0 && (
+              <div className="px-5 pb-3">
+                <div className="relative">
+                  <button
+                    onClick={() => setBranchOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-3 py-2 text-[12px] font-medium text-side-ink hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <span className="truncate">{activeBranch ? activeBranch.name : "All branches"}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  </button>
+                  {branchOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border border-white/10 bg-side shadow-lg overflow-hidden">
+                      <button
+                        onClick={() => handleSwitchBranch(null)}
+                        className={cx("flex w-full items-center px-3 py-2 text-[12px] hover:bg-white/10 transition-colors", !activeBranch ? "text-primary font-semibold" : "text-side-ink")}
+                      >
+                        All branches
+                      </button>
+                      {branches.map((b) => (
+                        <button
+                          key={b.id}
+                          onClick={() => handleSwitchBranch(b.id)}
+                          className={cx("flex w-full items-center px-3 py-2 text-[12px] hover:bg-white/10 transition-colors", b.id === user.branchId ? "text-primary font-semibold" : "text-side-ink")}
+                        >
+                          {b.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             {navFull}
             {footer}
           </aside>

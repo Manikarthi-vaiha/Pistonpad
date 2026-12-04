@@ -34,19 +34,30 @@ type Inv = {
   id: number; invoice_no: string; invoice_date: string; created_at: Date; status: string; payment_mode: string;
   customer_name: string; customer_phone: string; customer_gstin: string; customer_address: string | null;
   is_interstate: boolean; subtotal: number; discount: number; taxable: number; cgst: number; sgst: number; igst: number;
-  round_off: number; total: number; amount_paid: number; notes: string;
+  round_off: number; total: number; amount_paid: number; notes: string; branch_id: number | null;
 };
 type Item = { id: number; name: string; sku: string; hsn: string; qty: number; unit: string; rate: number; discount_pct: number; taxable: number; gst_rate: number; tax: number; total: number };
 type Shop = { shop_name: string; address: string; phone: string; email: string; gstin: string; state_code: string; invoice_footer: string; logo: Buffer | null; logo_type: string | null };
 
 export async function loadInvoiceForPdf(id: number) {
-  const [[inv], items, [shop]] = await Promise.all([
+  const [[inv], items] = await Promise.all([
     sql<Inv[]>`select i.*, to_char(i.invoice_date, 'YYYY-MM-DD') as invoice_date, c.address as customer_address
                from invoices i left join customers c on c.id = i.customer_id where i.id = ${id}`,
     sql<Item[]>`select * from invoice_items where invoice_id = ${id} order by id`,
-    sql<Shop[]>`select shop_name, address, phone, email, gstin, state_code, invoice_footer, logo, logo_type from settings where id = 1`,
   ]);
-  return inv ? { inv, items, shop } : null;
+  if (!inv) return null;
+  const [shop] = await sql<Shop[]>`
+    select s.shop_name,
+           coalesce(nullif(b.address,''), s.address) as address,
+           coalesce(nullif(b.phone,''), s.phone) as phone,
+           coalesce(nullif(b.email,''), s.email) as email,
+           s.gstin, s.state_code, s.invoice_footer,
+           coalesce(b.logo, s.logo) as logo,
+           coalesce(b.logo_type, s.logo_type) as logo_type
+    from settings s
+    left join branches b on b.id = ${inv.branch_id}
+    where s.id = 1`;
+  return { inv, items, shop };
 }
 
 function InvoiceDoc({ inv, items, shop }: { inv: Inv; items: Item[]; shop: Shop }) {

@@ -33,8 +33,9 @@ export default async function VehiclesPage({ searchParams }: PageProps<"/vehicle
   const after = /^\d+$/.test(one("after")) ? Number(one("after")) : undefined;
   const budget = BUDGETS.some((b) => b.key === one("budget")) ? one("budget") : "";
   const finance = FINANCE_FILTERS.some((f) => f.key === one("finance")) ? one("finance") : "";
+  const branchId = (await requireUser()).branchId;
   const [summary, result, budgets, financeCats] = await Promise.all([
-    vehicleSummary(), searchVehicles({ q, status, budget, finance, after }), budgetCounts(), financeSummary(),
+    vehicleSummary(branchId), searchVehicles({ q, status, budget, finance, after, branchId }), budgetCounts(branchId), financeSummary(branchId),
   ]);
   const params = (patch: Record<string, string>) => {
     const p = new URLSearchParams({ status, ...(q ? { q } : {}), ...(budget ? { budget } : {}), ...(finance ? { finance } : {}), ...patch });

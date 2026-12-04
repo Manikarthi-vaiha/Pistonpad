@@ -22,8 +22,9 @@ export default async function ProductsPage({ searchParams }: PageProps<"/product
       q: one("q"), brandId: int("brand"), modelId: int("model"), categoryId: int("category"),
       stock: stock === "low" || stock === "out" || stock === "in" ? stock : undefined,
       includeInactive: one("show") === "all" || one("inactive") === "1", onlyInactive: one("show") === "disabled", after: int("after"), limit: 50,
+      branchId: user.branchId,
     }),
-    estimatedProductCount(),
+    estimatedProductCount(user.branchId),
   ]);
   const filtered = ["q", "brand", "model", "category", "stock", "show"].some((k) => one(k));
   const next = new URLSearchParams(Object.entries(sp).filter(([k, v]) => k !== "after" && typeof v === "string") as [string, string][]);

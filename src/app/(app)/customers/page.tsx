@@ -9,11 +9,12 @@ import { count, dateLabel, rupees } from "@/lib/format";
 export const metadata: Metadata = { title: "Customers" };
 
 export default async function CustomersPage({ searchParams }: PageProps<"/customers">) {
-  await requireUser();
+  const user = await requireUser();
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const dues = sp.show === "dues";
   const after = typeof sp.after === "string" && /^\d+$/.test(sp.after) ? Number(sp.after) : 0;
+  const branchFilter = user.branchId != null ? sql`and c.branch_id = ${user.branchId}` : sql``;
 
   const rows = await sql<{ id: number; name: string; phone: string | null; gstin: string; due: number; bills: number; last: string | null; spent: number }[]>`
     select c.id, c.name, c.phone, c.gstin, s.due, s.bills, s.last, s.spent
@@ -25,7 +26,7 @@ export default async function CustomersPage({ searchParams }: PageProps<"/custom
              coalesce(sum(total) filter (where status <> 'cancelled'), 0) as spent
       from invoices i where i.customer_id = c.id
     ) s
-    where true
+    where true ${branchFilter}
       ${q ? sql`and (lower(c.name) like ${"%" + q.toLowerCase() + "%"} or c.phone like ${q.replace(/\D/g, "") + "%"})` : sql``}
       ${dues ? sql`and s.due > 0` : sql``}
       ${after ? sql`and c.id < ${after}` : sql``}

@@ -60,7 +60,7 @@ export async function saveProduct(id: number | null, _: FormState, form: FormDat
       if (pid) {
         await tx`update products set ${tx(values)}, updated_at = now() where id = ${pid}`;
       } else {
-        const [row] = await tx<{ id: number }[]>`insert into products ${tx({ ...values, cost_price: d.costPrice, stock: 0 })} returning id`;
+        const [row] = await tx<{ id: number }[]>`insert into products ${tx({ ...values, cost_price: d.costPrice, stock: 0, branch_id: user.branchId ?? 1 })} returning id`;
         pid = row.id;
         if (d.openingStock > 0) await applyStock(tx, [{ id: pid, change: d.openingStock }], "opening", null, user.uid);
       }

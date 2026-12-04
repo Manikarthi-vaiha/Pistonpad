@@ -17,6 +17,7 @@ export async function GET(req: NextRequest) {
     stock: stock === "low" || stock === "out" || stock === "in" ? stock : undefined,
     after: int(p.get("after")),
     limit: int(p.get("limit")) ?? 25,
+    branchId: user.branchId,
   });
   // Staff don't need purchase cost at the counter.
   const rows = user.role === "owner" ? result.rows : result.rows.map((r) => ({ ...r, cost_price: 0 }));

@@ -8,6 +8,7 @@ echo "→ Syncing files to VPS..."
 rsync -avz \
   --exclude='.git' \
   --exclude='node_modules' \
+  --exclude='.next' \
   --exclude='.env*' \
   --exclude='docker-compose.override.yml' \
   --exclude='.claude' \
