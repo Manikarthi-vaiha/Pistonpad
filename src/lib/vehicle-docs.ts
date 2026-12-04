@@ -261,7 +261,7 @@ export type DocModel = {
   shop: { name: string; address: string; contact: string; gstin: string };
 };
 
-export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: string; amount: number }[] = []): DocModel {
+export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: string; amount: number }[] = [], duePayments: DuePayment[] = []): DocModel {
   const b = doc.bike;
   const sale = doc.kind === "sale";
   const shopParty: DocParty = {
@@ -356,6 +356,14 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
     const dueDateFmt = doc.due_date ? day(doc.due_date) : "";
     const dueLabel2 = dueDateFmt ? `Balance due from buyer (by ${dueDateFmt})` : "Balance due from buyer";
     rows.push([dueLabel2, money(Number(doc.due_amount))]);
+    if (duePayments.length > 0) {
+      for (const p of duePayments) {
+        rows.push([`Collected (${p.mode}) on ${day(p.collected_on)}`, money(Number(p.amount))]);
+      }
+    }
+    if (doc.due_received_on) {
+      rows.push([`Fully received on ${day(doc.due_received_on)}`, "✓"]);
+    }
   } else if (!hasBuyerFinance && (doc.payment_mode || splits.length > 0)) {
     if (splits.length > 1) {
       for (const s of splits) rows.push([`${sale ? "Paid by" : "Paid to the seller by"} ${s.mode}`, money(Number(s.amount))]);
@@ -408,8 +416,52 @@ export async function addDueNote(invoiceId: number, note: string, userId: number
   await sql`insert into vehicle_due_notes ${sql({ invoice_id: invoiceId, note, user_id: userId })}`;
 }
 
-export async function markDueReceived(invoiceId: number) {
-  await sql`update vehicle_invoices set due_received_on = current_date where id = ${invoiceId}`;
+export async function markDueReceived(invoiceId: number, date?: string) {
+  if (date) {
+    await sql`update vehicle_invoices set due_received_on = ${date}::date where id = ${invoiceId}`;
+  } else {
+    await sql`update vehicle_invoices set due_received_on = current_date where id = ${invoiceId}`;
+  }
+}
+
+export type DuePayment = {
+  id: number;
+  mode: string;
+  amount: number;
+  collected_on: string;
+  user_name: string | null;
+  created_at: string;
+};
+
+export async function getDuePayments(invoiceId: number): Promise<DuePayment[]> {
+  return sql<DuePayment[]>`
+    select p.id, p.mode, p.amount, to_char(p.collected_on, 'YYYY-MM-DD') as collected_on,
+           u.name as user_name, to_char(p.created_at, 'YYYY-MM-DD') as created_at
+    from vehicle_due_payments p
+    left join users u on u.id = p.user_id
+    where p.invoice_id = ${invoiceId}
+    order by p.collected_on asc, p.created_at asc`;
+}
+
+export async function recordDuePayment(
+  invoiceId: number,
+  splits: { mode: string; amount: number }[],
+  collectedOn: string,
+  userId: number,
+) {
+  if (!splits.length) throw new Error("No payment splits provided");
+  await sql.begin(async (tx) => {
+    for (const s of splits) {
+      await tx`insert into vehicle_due_payments ${tx({ invoice_id: invoiceId, mode: s.mode, amount: s.amount, collected_on: collectedOn, user_id: userId })}`;
+    }
+    // Check if full due_amount is now covered
+    const [{ total_collected }] = await tx<{ total_collected: number }[]>`
+      select coalesce(sum(amount), 0) as total_collected from vehicle_due_payments where invoice_id = ${invoiceId}`;
+    const [inv] = await tx<{ due_amount: number }[]>`select due_amount from vehicle_invoices where id = ${invoiceId}`;
+    if (Number(total_collected) >= Number(inv.due_amount)) {
+      await tx`update vehicle_invoices set due_received_on = ${collectedOn}::date where id = ${invoiceId}`;
+    }
+  });
 }
 
 export type PendingDue = {

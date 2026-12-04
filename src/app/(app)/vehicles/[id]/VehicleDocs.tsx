@@ -1,15 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Pencil, Plus, Printer, Share2, Trash2, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button, ConfirmDialog, cx, Field, Input, Notice, Select } from "@/components/ui";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
 import { isoDate, rupees } from "@/lib/format";
 import type { Financier } from "@/lib/financiers";
-import type { DueNote } from "@/lib/vehicle-docs";
+import type { DueNote, DuePayment } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
-import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, type VehicleState } from "../actions";
+import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, recordDuePaymentAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PaymentSplitsInput as SharedPaymentSplitsInput, BIKE_SPLIT_MODES, BILL_SPLIT_MODES } from "@/components/PaymentSplitsInput";
 
@@ -389,29 +389,43 @@ export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancel
   );
 }
 
-/** Pending due + follow-up notes panel shown on a sale invoice when partial payment was used. */
+/** Pending due + partial payment recording panel shown on a sale invoice when partial payment was used. */
 export function DueSection({
-  vehicleId, invoiceId, dueAmount, dueDate, dueReceivedOn, initialNotes,
+  vehicleId, invoiceId, dueAmount, dueDate, dueReceivedOn, initialNotes, initialPayments,
 }: {
   vehicleId: number; invoiceId: number; dueAmount: number;
-  dueDate: string | null; dueReceivedOn: string | null; initialNotes: DueNote[];
+  dueDate: string | null; dueReceivedOn: string | null;
+  initialNotes: DueNote[]; initialPayments: DuePayment[];
 }) {
-  const [notes, setNotes] = useState<DueNote[]>(initialNotes);
+  const [notes] = useState<DueNote[]>(initialNotes);
+  const payments = initialPayments;
   const [pending, startTransition] = useTransition();
+  const [showForm, setShowForm] = useState(false);
+  const [payDate, setPayDate] = useState(isoDate());
+  const [splitTotal, setSplitTotal] = useState(0);
 
   const boundAdd = addDueNoteAction.bind(null, vehicleId, invoiceId);
   const [addState, addAction] = useActionState(boundAdd, {});
 
-  // optimistic note append after server confirm
-  const prevKey = useMemo(() => addState.key, [addState]);
-  useState(() => {
-    if (addState.ok && addState.key !== prevKey) {
-      // notes will refresh on revalidatePath; do nothing extra
-    }
-  });
+  const boundRecord = recordDuePaymentAction.bind(null, vehicleId, invoiceId);
+  const [recordState, recordAction] = useActionState(boundRecord, {});
 
-  const received = !!dueReceivedOn;
+  // After successful payment record, close the form
+  const seenRecordKey = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (recordState.ok && recordState.key !== seenRecordKey.current) {
+      seenRecordKey.current = recordState.key;
+      setShowForm(false);
+      setSplitTotal(0);
+    }
+  }, [recordState.ok, recordState.key]);
+
+  const totalCollected = payments.reduce((s, p) => s + Number(p.amount), 0);
+  const remaining = Math.max(0, dueAmount - totalCollected);
+  const isFullyPaid = totalCollected >= dueAmount;
+  const received = !!dueReceivedOn || isFullyPaid;
   const overdue = !received && dueDate && new Date(dueDate) < new Date();
+  const wouldFinish = splitTotal > 0 && (totalCollected + splitTotal) >= dueAmount;
 
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-warn/40 bg-warn-soft/20 p-4">
@@ -432,26 +446,96 @@ export function DueSection({
           )}
           {received && dueReceivedOn && (
             <p className="mt-0.5 text-[12px] text-ink-3">
-              Received on {new Date(dueReceivedOn).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+              Fully received on {new Date(dueReceivedOn).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+            </p>
+          )}
+          {!received && totalCollected > 0 && (
+            <p className="mt-0.5 text-[12px] text-ink-3">
+              Collected so far: ₹{totalCollected.toLocaleString("en-IN")} · Remaining: ₹{remaining.toLocaleString("en-IN")}
             </p>
           )}
         </div>
-        {!received && (
+        {!received && !showForm && (
           <button
             type="button"
-            disabled={pending}
-            onClick={() =>
-              startTransition(async () => {
-                await markDueReceivedAction(vehicleId, invoiceId);
-              })
-            }
-            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-green-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-green-700 disabled:opacity-60"
+            onClick={() => setShowForm(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-primary/90"
           >
-            {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-            Mark received
+            <Plus className="h-3.5 w-3.5" /> Record payment
           </button>
         )}
       </div>
+
+      {/* Payment history */}
+      {payments.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Payments collected</p>
+          {payments.map((p) => (
+            <div key={p.id} className="flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-[13px]">
+              <div>
+                <p className="font-medium text-ink">{p.mode} · ₹{Number(p.amount).toLocaleString("en-IN")}</p>
+                <p className="mt-0.5 text-[11px] text-ink-3">
+                  {new Date(p.collected_on).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  {p.user_name ? ` · ${p.user_name}` : ""}
+                </p>
+              </div>
+              <CheckCircle2 className="h-4 w-4 text-green-500" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Record payment form */}
+      {!received && showForm && (
+        <form action={recordAction} className="space-y-3 rounded-xl border border-primary/30 bg-surface p-3">
+          <p className="text-[13px] font-semibold text-ink">Record payment</p>
+
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-ink-2">Payment date</label>
+            <DatePicker
+              name="collectedOn"
+              value={payDate}
+              onChange={setPayDate}
+              max={isoDate()}
+            />
+          </div>
+
+          <SharedPaymentSplitsInput
+            balance={remaining}
+            fieldPrefix="duePay"
+            modes={[...BILL_SPLIT_MODES]}
+            onTotalChange={setSplitTotal}
+          />
+
+          {splitTotal > 0 && (
+            <p className={cx("text-[12px] font-medium", wouldFinish ? "text-green-600" : "text-ink-2")}>
+              {wouldFinish
+                ? "✓ This will mark the balance as fully received"
+                : `₹${(totalCollected + splitTotal).toLocaleString("en-IN")} of ₹${dueAmount.toLocaleString("en-IN")} collected after this`}
+            </p>
+          )}
+
+          {recordState.error && <p className="text-[12px] text-red-500">{recordState.error}</p>}
+          {recordState.ok && <p className="text-[12px] text-green-600">{recordState.ok}</p>}
+
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={pending || splitTotal <= 0}
+              className={cx(
+                "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-60",
+                wouldFinish ? "bg-green-600 hover:bg-green-700" : "bg-primary hover:bg-primary/90"
+              )}
+            >
+              {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+              {wouldFinish ? "Mark as fully received" : "Save payment"}
+            </button>
+            <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2 hover:bg-surface-2">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Notes log */}
       {notes.length > 0 && (

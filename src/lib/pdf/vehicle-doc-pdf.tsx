@@ -1,6 +1,6 @@
 import "server-only";
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { buildDocModel, loadVehicleDoc, type DocModel, type DocParty } from "../vehicle-docs";
+import { buildDocModel, getDuePayments, loadVehicleDoc, type DocModel, type DocParty } from "../vehicle-docs";
 import { PDF_FONT } from "./fonts";
 
 const INK = "#0f1a17", MUTED = "#5b6b66", LINE = "#d5ddd9", PRIMARY = "#0b6e4f", SOFT = "#f2f6f4", BAD = "#c0362c";
@@ -133,7 +133,9 @@ export async function renderVehicleDocPdf(id: number) {
   // react-pdf can embed PNG and JPEG logos only.
   const logo = shop.logo && (shop.logo_type === "image/png" || shop.logo_type === "image/jpeg")
     ? { data: Buffer.from(shop.logo), format: shop.logo_type === "image/png" ? "png" as const : "jpg" as const } : null;
-  const m = buildDocModel(data.doc, shop);
+  const duePayments = data.doc.due_amount && Number(data.doc.due_amount) > 0
+    ? await getDuePayments(data.doc.id) : [];
+  const m = buildDocModel(data.doc, shop, data.splits, duePayments);
   const buf = await renderToBuffer(<BikeDocPdf m={m} logo={logo} />);
   return { buf, docNo: m.no };
 }

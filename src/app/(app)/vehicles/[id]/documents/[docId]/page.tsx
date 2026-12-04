@@ -5,7 +5,7 @@ import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import { Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { vehicleDocPdfPath } from "@/lib/pdf/link";
-import { buildDocModel, getDueNotes, loadVehicleDoc, type DocParty } from "@/lib/vehicle-docs";
+import { buildDocModel, getDueNotes, getDuePayments, loadVehicleDoc, type DocParty } from "@/lib/vehicle-docs";
 import { DocActions, DueSection } from "../../VehicleDocs";
 
 export const metadata: Metadata = { title: "Bike document" };
@@ -23,8 +23,10 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
     : doc.amount_paid_now != null ? Number(doc.amount_paid_now)
     : doc.buyer_down_payment != null ? Number(doc.buyer_down_payment)
     : Number(doc.price);
-  const dueNotes = doc.due_amount && Number(doc.due_amount) > 0 ? await getDueNotes(doc.id) : [];
-  const m = buildDocModel(doc, data.shop, data.splits);
+  const [dueNotes, duePayments] = doc.due_amount && Number(doc.due_amount) > 0
+    ? await Promise.all([getDueNotes(doc.id), getDuePayments(doc.id)])
+    : [[], []];
+  const m = buildDocModel(doc, data.shop, data.splits, duePayments);
   const shareText = [`*${m.shop.name}*`, `${m.title} ${m.no} · ${m.date}`, `${m.plate} · ${doc.bike.make} ${doc.bike.model}`, `${m.total[0]}: ${m.total[1]}`].join("\n");
 
   return (
@@ -86,7 +88,7 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
           <div className="rounded-lg border border-line p-4">
             <p className="text-[11.5px] font-semibold tracking-wider text-ink-3 uppercase">Payment</p>
             <dl className="num mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5">
-              {m.money.map(([k, v]) => <div key={k} className="contents"><dt className="text-ink-2">{k}</dt><dd className="text-right">{v}</dd></div>)}
+              {m.money.map(([k, v], i) => <div key={i} className="contents"><dt className="text-ink-2">{k}</dt><dd className="text-right">{v}</dd></div>)}
               <dt className="mt-1 border-t-2 border-ink pt-2 text-base font-bold">{m.total[0]}</dt>
               <dd className="mt-1 border-t-2 border-ink pt-2 text-right text-base font-bold">{m.total[1]}</dd>
             </dl>
@@ -130,6 +132,7 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
             dueDate={doc.due_date}
             dueReceivedOn={doc.due_received_on}
             initialNotes={dueNotes}
+            initialPayments={duePayments}
           />
         </div>
       ) : null}

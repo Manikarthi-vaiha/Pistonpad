@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
 import { dateLabel } from "@/lib/format";
 import { sql } from "@/lib/db";
-import { addDueNote, DocError, getDueNotes, hardDeleteVehicleDoc, issueVehicleDoc, markDueReceived, updateVehiclePaymentSplit, type VehicleDocKind } from "@/lib/vehicle-docs";
+import { addDueNote, DocError, getDueNotes, hardDeleteVehicleDoc, issueVehicleDoc, markDueReceived, recordDuePayment, updateVehiclePaymentSplit, type VehicleDocKind } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST, EVENT_KINDS, INSURANCE_TYPES, normalizeReg, parseReg, PHOTO_KINDS } from "@/lib/regno";
 import { audit } from "@/lib/audit";
 
@@ -626,4 +626,23 @@ export async function markDueReceivedAction(vehicleId: number, invoiceId: number
   touch(vehicleId);
   revalidatePath(`/vehicles/${vehicleId}/documents/${invoiceId}`);
   revalidatePath("/collections");
+}
+
+export async function recordDuePaymentAction(vehicleId: number, invoiceId: number, _: VehicleState, f: FormData): Promise<VehicleState> {
+  const user = await requireUser();
+  const collectedOn = String(f.get("collectedOn") ?? "").trim();
+  if (!collectedOn || !/^\d{4}-\d{2}-\d{2}$/.test(collectedOn)) return { error: "Select a payment date." };
+
+  const modes = f.getAll("duePayMode").map(String);
+  const amounts = f.getAll("duePayAmount").map(Number);
+  const splits = modes.map((mode, i) => ({ mode, amount: amounts[i] ?? 0 })).filter((s) => s.amount > 0);
+  if (!splits.length) return { error: "Enter at least one payment amount." };
+
+  await recordDuePayment(invoiceId, splits, collectedOn, user.uid);
+  audit("invoice", "due_payment", `Recorded due payment on invoice ${invoiceId}`,
+    { entityId: invoiceId, userId: user.uid, userName: user.name });
+  touch(vehicleId);
+  revalidatePath(`/vehicles/${vehicleId}/documents/${invoiceId}`);
+  revalidatePath("/collections");
+  return { ok: "Payment recorded.", key: Date.now() };
 }
