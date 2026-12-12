@@ -6,7 +6,7 @@ import { useEffect, useState, useTransition } from "react";
 import {
   Activity, BarChart3, Banknote, Bike, Boxes, Building2, ChevronDown, ChevronLeft, ChevronRight,
   FileText, Landmark, LayoutDashboard, LifeBuoy, LogOut, Menu, PackagePlus, PieChart,
-  Plus, ReceiptIndianRupee, ReceiptText, Settings, Upload, Users, Wallet, X,
+  Plus, ReceiptIndianRupee, ReceiptText, RotateCcw, Settings, Upload, Users, Wallet, X,
 } from "lucide-react";
 import { switchBranch, switchToAllBranches } from "@/app/(app)/settings/branches/actions";
 import { Logo } from "./Logo";
@@ -40,6 +40,7 @@ const NAV: { section: string; dot?: string; items: Item[] }[] = [
       { href: "/vehicles", label: "Bikes", icon: Bike },
       { href: "/vehicles/new", label: "Add bike", icon: Plus },
       { href: "/vehicles/documents", label: "Invoices & receipts", icon: ReceiptText },
+      { href: "/vehicles/returns", label: "Returns", icon: RotateCcw },
       { href: "/floats", label: "Cash floats", icon: Landmark, owner: true },
       { href: "/finance", label: "Finance companies", icon: Building2, owner: true },
       { href: "/reports/vehicles", label: "Bikes report", icon: BarChart3, owner: true },

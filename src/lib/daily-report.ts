@@ -44,7 +44,7 @@ export async function saveDailyOpening(date: string, branchId: number, opening: 
 export async function getDailyReport(date: string, branchId: number): Promise<DailyReport> {
   const bf = sql`and branch_id = ${branchId}`;
 
-  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeFinanceDownPayments, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats] = await Promise.all([
+  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeFinanceDownPayments, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats, bikeReturns] = await Promise.all([
     getDailyOpening(date, branchId),
 
     // Spare parts: Cash payments received on invoices billed today (excludes Pay Later).
@@ -150,6 +150,14 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
 
     // Floats still open as of this date (warning)
     getOpenFloatsAsOf(date, branchId),
+
+    // Bike returns paid in cash today (debit)
+    sql<{ total: number }[]>`
+      select coalesce(sum(r.net_refund), 0) as total
+      from vehicle_return_receipts r
+      join vehicles v on v.id = r.vehicle_id
+      where r.doc_date = ${date}::date and r.status = 'issued'
+        and r.refund_mode = 'Cash' and v.branch_id = ${branchId}`,
   ]);
 
   const rows: DailyReportRow[] = [];
@@ -196,6 +204,11 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
     if (Number(r.total) > 0) {
       rows.push({ no: no++, label: `Bike sale balance collected — ${r.mode}`, section: "Bike sales & purchases", debit: 0, credit: Number(r.total) });
     }
+  }
+
+  // Bike returns refunded in cash today (debit)
+  if (Number(bikeReturns[0]?.total ?? 0) > 0) {
+    rows.push({ no: no++, label: "Bike return refund — Cash", section: "Bike sales & purchases", debit: Number(bikeReturns[0].total), credit: 0 });
   }
 
   // Expenses (debit)

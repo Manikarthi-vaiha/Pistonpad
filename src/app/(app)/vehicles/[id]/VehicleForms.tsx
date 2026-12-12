@@ -239,6 +239,7 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
           </div>
         )}
       </div>
+      <ReturnCreditSection numPrice={numPrice} />
       <p className="-mb-1 border-t border-line pt-3 text-[11.5px] font-semibold tracking-wider text-ink-3 uppercase">For the sale invoice</p>
       <DocFields who="Buyer" nowTime={nowTime} odometerKm={odometerKm} papers={papers} papersLabel="Papers handed over" />
       {buyerLoan && buyerLoan.amount ? (
@@ -250,6 +251,49 @@ export function SellForm({ vehicleId, ourPrice, minPrice, buyerLoan, nowTime, od
       {state.error ? <Notice tone="bad">{state.error}</Notice> : null}
       <Button variant="primary" disabled={pending}>{pending ? "Saving…" : "Mark as sold and create invoice"}</Button>
     </form>
+  );
+}
+
+/** Optional return credit section in SellForm — dealer pastes in a BR receipt number to deduct. */
+function ReturnCreditSection({ numPrice }: { numPrice: number }) {
+  const [open, setOpen] = useState(false);
+  const [credit, setCredit] = useState("");
+  const [receiptId, setReceiptId] = useState("");
+  const creditNum = parseFloat(credit) || 0;
+  const balance = Math.max(0, numPrice - creditNum);
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)}
+        className="flex items-center gap-1.5 self-start text-xs font-semibold text-primary hover:underline">
+        <RotateCcw className="h-3.5 w-3.5" /> Apply return credit
+      </button>
+    );
+  }
+  return (
+    <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[12px] font-semibold text-ink-2">Return credit</p>
+        <button type="button" onClick={() => { setOpen(false); setCredit(""); setReceiptId(""); }}
+          className="text-ink-3 hover:text-bad"><X className="h-4 w-4" /></button>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Return credit ₹" hint="Net refund from the return receipt">
+          <Input name="returnCredit" inputMode="decimal" value={credit}
+            onChange={(e) => setCredit(acceptDecimal(e.target.value, credit))}
+            onKeyDown={onDecimalKeyDown} />
+        </Field>
+        <Field label="BR receipt ID" hint="ID number from the return receipt">
+          <Input name="returnReceiptId" inputMode="numeric" value={receiptId}
+            onChange={(e) => setReceiptId(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 7" />
+        </Field>
+      </div>
+      {creditNum > 0 && numPrice > 0 && (
+        <div className="rounded border border-line bg-surface px-3 py-2 text-[12.5px]">
+          <span className="text-ink-3">Balance to collect: </span>
+          <span className="font-semibold text-ink">{`₹${balance.toLocaleString("en-IN")}`}</span>
+        </div>
+      )}
+    </div>
   );
 }
 

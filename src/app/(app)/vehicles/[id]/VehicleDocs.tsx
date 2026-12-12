@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Pencil, Plus, Printer, Share2, Trash2, X } from "lucide-react";
+import { Ban, Check, CheckCircle2, FileDown, Loader2, MessageCircle, Pencil, Plus, Printer, RotateCcw, Share2, Trash2, X } from "lucide-react";
 import { DatePicker } from "@/components/DatePicker";
 import { Button, ConfirmDialog, cx, Field, Input, Notice, Select } from "@/components/ui";
 import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
@@ -9,7 +9,7 @@ import { isoDate, rupees } from "@/lib/format";
 import type { Financier } from "@/lib/financiers";
 import type { DueNote, DuePayment } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
-import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, recordDuePaymentAction, type VehicleState } from "../actions";
+import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, processReturnAction, recordDuePaymentAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PaymentSplitsInput as SharedPaymentSplitsInput, BIKE_SPLIT_MODES, BILL_SPLIT_MODES } from "@/components/PaymentSplitsInput";
 
@@ -262,13 +262,15 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
 }
 
 /** Print, PDF, share and (owner) cancel, on the document page. */
-export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancelled, isOwner, isSuperAdmin, currentSplits, amountPaid }: {
+export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancelled, isOwner, isSuperAdmin, currentSplits, amountPaid, isSaleInvoice, salePrice, partyName, partyPhone, hasReturn }: {
   vehicleId: number; docId: number; pdfPath: string; phone: string; shareText: string; cancelled: boolean; isOwner: boolean; isSuperAdmin: boolean;
   currentSplits: { mode: string; amount: number }[]; amountPaid: number;
+  isSaleInvoice?: boolean; salePrice?: number; partyName?: string; partyPhone?: string; hasReturn?: boolean;
 }) {
   const [sharing, setSharing] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -327,6 +329,11 @@ export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancel
           <FileDown className="h-4 w-4" /> PDF
         </a>
         {isOwner && !cancelled && amountPaid > 0 ? <Button onClick={openSplit}><Pencil className="h-4 w-4" /> Edit payment</Button> : null}
+        {isOwner && !cancelled && isSaleInvoice && !hasReturn ? (
+          <Button onClick={() => { setReturnOpen((o) => !o); setCancelOpen(false); setSplitOpen(false); }}>
+            <RotateCcw className="h-4 w-4" /> Process return
+          </Button>
+        ) : null}
         {isOwner && !cancelled ? <Button variant="danger" onClick={() => setCancelOpen((o) => !o)}><Ban className="h-4 w-4" /> Cancel</Button> : null}
         {isSuperAdmin ? <Button variant="danger" disabled={pending} onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" /> Delete</Button> : null}
       </div>
@@ -384,8 +391,115 @@ export function DocActions({ vehicleId, docId, pdfPath, phone, shareText, cancel
           </div>
         </form>
       ) : null}
+      {returnOpen && isSaleInvoice ? (
+        <ReturnForm
+          vehicleId={vehicleId}
+          originalInvoiceId={docId}
+          salePrice={salePrice ?? 0}
+          partyName={partyName ?? ""}
+          partyPhone={partyPhone ?? ""}
+          onClose={() => setReturnOpen(false)}
+        />
+      ) : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
     </div>
+  );
+}
+
+/** Form for processing a bike return. Creates a return receipt and puts the bike back in stock. */
+const REFUND_MODES = ["Cash", "UPI", "Bank transfer", "Cheque", "Applied to new purchase"];
+
+export function ReturnForm({ vehicleId, originalInvoiceId, salePrice, partyName, partyPhone, onClose }: {
+  vehicleId: number; originalInvoiceId: number; salePrice: number; partyName: string; partyPhone: string; onClose: () => void;
+}) {
+  const [state, run, pending] = useActionState<VehicleState & { docNo?: string; receiptId?: number }, FormData>(
+    processReturnAction.bind(null, vehicleId, originalInvoiceId), {}
+  );
+  const [deductions, setDeductions] = useState<{ key: number; reason: string; amount: string }[]>([]);
+  const [returnValue, setReturnValue] = useState(String(salePrice));
+  let dk = 0;
+  const totalDeductions = deductions.reduce((s, d) => s + (parseFloat(d.amount) || 0), 0);
+  const netRefund = (parseFloat(returnValue) || 0) - totalDeductions;
+
+  if (state.ok && state.docNo) {
+    return (
+      <div className="w-full max-w-xl rounded-xl border border-good/30 bg-good/5 p-4">
+        <p className="flex items-center gap-2 font-semibold text-good"><CheckCircle2 className="h-4 w-4" /> {state.ok}</p>
+        <p className="mt-2 text-sm text-ink-2">The bike is back in stock. To apply the return credit on a new sale, open a bike in stock and enter the return credit amount on the sale form.</p>
+        <div className="mt-3 flex gap-2">
+          <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form action={run} className="w-full max-w-xl rounded-xl border border-line bg-surface p-4">
+      <p className="mb-3 text-sm font-semibold">Process return — {partyName}</p>
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Return date">
+            <DatePicker name="returnDate" defaultValue={isoDate()} max={isoDate()} ariaLabel="Return date" />
+          </Field>
+          <Field label="Return value ₹">
+            <Input name="returnValue" inputMode="decimal" value={returnValue}
+              onChange={(e) => setReturnValue(acceptDecimal(e.target.value, returnValue))}
+              onKeyDown={onDecimalKeyDown} required />
+          </Field>
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[13px] font-medium text-ink-2">Deductions <span className="font-normal text-ink-3">(optional)</span></span>
+            <button type="button" onClick={() => setDeductions([...deductions, { key: dk++, reason: "", amount: "" }])}
+              className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+              <Plus className="h-3.5 w-3.5" /> Add
+            </button>
+          </div>
+          {deductions.map((d, i) => (
+            <div key={d.key} className="mb-2 flex items-end gap-2">
+              <Field label="Reason" className="flex-1">
+                <Input name="dedReason" value={d.reason} placeholder="e.g. Usage charge"
+                  onChange={(e) => setDeductions(deductions.map((r, j) => j === i ? { ...r, reason: e.target.value } : r))} />
+              </Field>
+              <Field label="Amount ₹" className="w-28">
+                <Input name="dedAmount" inputMode="decimal" value={d.amount}
+                  onChange={(e) => setDeductions(deductions.map((r, j) => j === i ? { ...r, amount: acceptDecimal(e.target.value, r.amount) } : r))}
+                  onKeyDown={onDecimalKeyDown} />
+              </Field>
+              <button type="button" onClick={() => setDeductions(deductions.filter((_, j) => j !== i))}
+                className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-ink-3 hover:border-bad hover:text-bad">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-lg bg-surface-2 px-3 py-2 text-sm">
+          <span className="text-ink-2">Net refund to customer: </span>
+          <span className={`font-semibold ${netRefund < 0 ? "text-bad" : "text-ink"}`}>{rupees(netRefund)}</span>
+        </div>
+
+        <Field label="Refund mode">
+          <Select name="refundMode" defaultValue="Cash">
+            {REFUND_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+          </Select>
+        </Field>
+
+        <Field label="Notes (optional)">
+          <Input name="returnNotes" placeholder="e.g. Reason for return" />
+        </Field>
+
+        {state.error ? <Notice tone="bad">{state.error}</Notice> : null}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button size="sm" variant="primary" disabled={pending || netRefund < 0}>
+            {pending ? "Processing…" : "Issue return receipt"}
+          </Button>
+        </div>
+      </div>
+    </form>
   );
 }
 

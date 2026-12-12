@@ -9,6 +9,7 @@ import { BIKE_PAYMENT_MODES } from "@/lib/expenses";
 import { dateLabel } from "@/lib/format";
 import { sql } from "@/lib/db";
 import { addDueNote, DocError, getDueNotes, hardDeleteVehicleDoc, issueVehicleDoc, markDueReceived, recordDuePayment, updateVehiclePaymentSplit, type VehicleDocKind } from "@/lib/vehicle-docs";
+import { issueReturnReceipt } from "@/lib/vehicle-returns";
 import { DOC_CHECKLIST, EVENT_KINDS, INSURANCE_TYPES, normalizeReg, parseReg, PHOTO_KINDS } from "@/lib/regno";
 import { audit } from "@/lib/audit";
 
@@ -298,6 +299,10 @@ const saleSchema = z.object({
   amountPaidNow: z.union([z.literal(""), z.coerce.number().min(0)])
     .transform((v) => (v === "" ? null : Number(v))).nullable().optional(),
   dueDate: date,
+  returnCredit: z.union([z.literal(""), z.coerce.number().min(0)])
+    .transform((v) => (v === "" ? null : Number(v))).nullable().optional(),
+  returnReceiptId: z.union([z.literal(""), z.coerce.number().int().positive()])
+    .transform((v) => (v === "" ? null : Number(v))).nullable().optional(),
   ...docFields, ...financeFields,
 });
 /** Marks the bike sold and issues its numbered sale invoice in the same step. */
@@ -309,6 +314,7 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
     exchangeYear: strOrNull(f, "exchangeYear"), exchangeValue: strOrNull(f, "exchangeValue"),
     exchangeBalanceMode: str(f, "exchangeBalanceMode"),
     amountPaidNow: strOrNull(f, "amountPaidNow"), dueDate: strOrNull(f, "dueDate"),
+    returnCredit: strOrNull(f, "returnCredit"), returnReceiptId: strOrNull(f, "returnReceiptId"),
     ...docFieldValues(f),
   });
   if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the sale details." };
@@ -379,6 +385,8 @@ export async function markSold(vehicleId: number, _: VehicleState, f: FormData):
           return d.amountPaidNow < d.price ? d.price - d.amountPaidNow : null;
         })(),
         dueDate: d.dueDate ?? null,
+        returnCredit: d.returnCredit ?? null,
+        returnReceiptId: d.returnReceiptId ?? null,
       });
       if (validSplits.length > 0) {
         await tx`insert into vehicle_invoice_payments ${tx(
@@ -645,4 +653,78 @@ export async function recordDuePaymentAction(vehicleId: number, invoiceId: numbe
   revalidatePath(`/vehicles/${vehicleId}/documents/${invoiceId}`);
   revalidatePath("/collections");
   return { ok: "Payment recorded.", key: Date.now() };
+}
+
+/* ---------- Bike return ---------- */
+
+const returnSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the return date."),
+  returnValue: z.coerce.number().positive("Enter the return value.").max(100_000_000),
+  refundMode: text(30),
+  notes: text(300),
+});
+
+export async function processReturnAction(
+  vehicleId: number,
+  originalInvoiceId: number,
+  _: VehicleState,
+  f: FormData,
+): Promise<VehicleState & { docNo?: string; receiptId?: number }> {
+  const user = await requireUser("owner");
+  const r = returnSchema.safeParse({
+    date: str(f, "returnDate"),
+    returnValue: strOrNull(f, "returnValue"),
+    refundMode: str(f, "refundMode") || "Cash",
+    notes: str(f, "returnNotes"),
+  });
+  if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the return details." };
+  const d = r.data;
+
+  const deductionReasons = f.getAll("dedReason").map(String);
+  const deductionAmounts = f.getAll("dedAmount").map((a) => parseFloat(String(a)) || 0);
+  const deductions = deductionReasons
+    .map((reason, i) => ({ reason: reason.trim(), amount: deductionAmounts[i] ?? 0 }))
+    .filter((x) => x.reason && x.amount > 0);
+  const totalDeductions = deductions.reduce((s, x) => s + x.amount, 0);
+  const netRefund = d.returnValue - totalDeductions;
+  if (netRefund < 0) return { error: "Deductions can't exceed the return value." };
+
+  try {
+    const [inv] = await sql<{ id: number; status: string; kind: string; party_name: string; party_phone: string }[]>`
+      select id, status, kind, party_name, party_phone from vehicle_invoices where id = ${originalInvoiceId} and vehicle_id = ${vehicleId}`;
+    if (!inv) return { error: "Invoice not found." };
+    if (inv.status !== "issued") return { error: "Only an active (issued) sale invoice can be returned." };
+    if (inv.kind !== "sale") return { error: "Only sale invoices can be returned." };
+
+    const [existingReturn] = await sql<{ id: number }[]>`
+      select id from vehicle_return_receipts where original_invoice_id = ${originalInvoiceId} and status = 'issued' limit 1`;
+    if (existingReturn) return { error: "A return receipt already exists for this invoice." };
+
+    const [vehicle] = await sql<{ branch_id: number | null }[]>`select branch_id from vehicles where id = ${vehicleId}`;
+
+    const receipt = await sql.begin(async (tx) => {
+      const rec = await issueReturnReceipt(tx, {
+        originalInvoiceId, vehicleId,
+        date: d.date, partyName: inv.party_name, partyPhone: inv.party_phone,
+        returnValue: d.returnValue, deductions, netRefund,
+        refundMode: d.refundMode, notes: d.notes,
+        branchId: vehicle?.branch_id ?? null, userId: user.uid,
+      });
+      await tx`update vehicles set status = 'in_stock', updated_at = now() where id = ${vehicleId}`;
+      await tx`insert into vehicle_events ${tx({
+        vehicle_id: vehicleId, event_date: d.date, kind: "purchase",
+        title: `Returned by ${inv.party_name} · ${rec.doc_no}`,
+        cost: 0, user_id: user.uid,
+      })}`;
+      return rec;
+    });
+    audit("invoice", "return", `Return receipt ${receipt.doc_no} issued for invoice ${originalInvoiceId}`,
+      { entityId: originalInvoiceId, userId: user.uid, userName: user.name });
+    touch(vehicleId);
+    revalidatePath(`/vehicles/${vehicleId}/documents/${originalInvoiceId}`);
+    return { ok: `Return receipt ${receipt.doc_no} issued. Vehicle is back in stock.`, docNo: receipt.doc_no, receiptId: receipt.id };
+  } catch (e) {
+    console.error(e);
+    return { error: "Could not process the return. Please try again." };
+  }
 }

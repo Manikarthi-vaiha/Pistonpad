@@ -6,6 +6,7 @@ import { Notice } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { vehicleDocPdfPath } from "@/lib/pdf/link";
 import { buildDocModel, getDueNotes, getDuePayments, loadVehicleDoc, type DocParty } from "@/lib/vehicle-docs";
+import { getReturnForInvoice } from "@/lib/vehicle-returns";
 import { DocActions, DueSection } from "../../VehicleDocs";
 
 export const metadata: Metadata = { title: "Bike document" };
@@ -23,9 +24,9 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
     : doc.amount_paid_now != null ? Number(doc.amount_paid_now)
     : doc.buyer_down_payment != null ? Number(doc.buyer_down_payment)
     : Number(doc.price);
-  const [dueNotes, duePayments] = doc.due_amount && Number(doc.due_amount) > 0
-    ? await Promise.all([getDueNotes(doc.id), getDuePayments(doc.id)])
-    : [[], []];
+  const [dueNotes, duePayments, existingReturn] = doc.due_amount && Number(doc.due_amount) > 0
+    ? await Promise.all([getDueNotes(doc.id), getDuePayments(doc.id), getReturnForInvoice(doc.id)])
+    : await Promise.all([Promise.resolve([]), Promise.resolve([]), getReturnForInvoice(doc.id)]);
   const m = buildDocModel(doc, data.shop, data.splits, duePayments);
   const shareText = [`*${m.shop.name}*`, `${m.title} ${m.no} · ${m.date}`, `${m.plate} · ${doc.bike.make} ${doc.bike.model}`, `${m.total[0]}: ${m.total[1]}`].join("\n");
 
@@ -36,7 +37,10 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
         <DocActions vehicleId={Number(id)} docId={doc.id} pdfPath={vehicleDocPdfPath(doc.id)} phone={doc.party_phone} shareText={shareText}
           cancelled={m.cancelled} isOwner={user.role === "owner" || user.role === "super_admin"} isSuperAdmin={user.role === "super_admin"}
           currentSplits={data.splits.map((s: { mode: string; amount: number }) => ({ mode: s.mode, amount: Number(s.amount) }))}
-          amountPaid={amountPaid} />
+          amountPaid={amountPaid}
+          isSaleInvoice={doc.kind === "sale"} salePrice={Number(doc.price)}
+          partyName={doc.party_name} partyPhone={doc.party_phone}
+          hasReturn={!!existingReturn} />
       </div>
       {isNew && !m.cancelled ? (
         <div className="no-print mb-5">

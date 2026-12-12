@@ -48,6 +48,8 @@ export type VehicleDocInput = {
   exchangeValue?: number | null; exchangeBalanceMode?: string;
   // Partial payment / credit sale (sale only)
   amountPaidNow?: number | null; dueAmount?: number | null; dueDate?: string | null;
+  // Return credit (applied when a customer returns an old bike and buys a new one)
+  returnCredit?: number | null; returnReceiptId?: number | null;
 };
 
 /** "2026-10-23" + "16:35" in Indian time. */
@@ -123,6 +125,8 @@ export async function issueVehicleDoc(tx: Tx, input: VehicleDocInput) {
       amount_paid_now: input.amountPaidNow ?? null,
       due_amount: input.dueAmount ?? null,
       due_date: input.dueDate ?? null,
+      return_credit: input.returnCredit ?? null,
+      return_receipt_id: input.returnReceiptId ?? null,
     })}
     returning id, doc_no`;
   return doc;
@@ -144,6 +148,7 @@ export type VehicleDoc = {
   exchange_reg_no: string; exchange_make_model: string; exchange_year: number | null;
   exchange_value: number | null; exchange_balance_mode: string;
   amount_paid_now: number | null; due_amount: number | null; due_date: string | null; due_received_on: string | null;
+  return_credit: number | null; return_receipt_id: number | null;
 };
 export type DocShop = {
   shop_name: string; address: string; phone: string; email: string; gstin: string; logo: Buffer | null; logo_type: string | null; logo_version: number;
@@ -329,9 +334,22 @@ export function buildDocModel(doc: VehicleDoc, shop: DocShop, splits: { mode: st
       rows.push(["Paid to the seller", money(doc.paid_amount)]);
     }
   }
+  const hasReturnCredit = sale && doc.return_credit != null && Number(doc.return_credit) > 0;
   const hasExchange = sale && doc.exchange_value != null && Number(doc.exchange_value) > 0;
   const hasPartial = sale && doc.amount_paid_now != null && doc.due_amount != null && Number(doc.due_amount) > 0;
-  if (hasExchange) {
+  if (hasReturnCredit) {
+    rows.push([`Return credit applied`, `− ${money(Number(doc.return_credit))}`]);
+    const rcBalance = doc.price - Number(doc.return_credit);
+    if (rcBalance > 0) {
+      if (splits.length > 1) {
+        for (const s of splits) rows.push([s.mode, money(Number(s.amount))]);
+      } else if (splits.length === 1) {
+        rows.push([`Balance paid by buyer (${splits[0].mode})`, money(Number(splits[0].amount))]);
+      } else if (doc.payment_mode) {
+        rows.push([`Balance paid by buyer (${doc.payment_mode})`, money(rcBalance)]);
+      }
+    }
+  } else if (hasExchange) {
     const exDesc = [doc.exchange_make_model, doc.exchange_reg_no, doc.exchange_year ? `(${doc.exchange_year})` : ""].filter(Boolean).join(" · ");
     rows.push([`Exchange allowance (${exDesc})`, `− ${money(Number(doc.exchange_value))}`]);
     const balance = doc.price - Number(doc.exchange_value);
