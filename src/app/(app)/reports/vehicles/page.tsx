@@ -30,7 +30,12 @@ export default async function VehiclesReportPage({ searchParams }: PageProps<"/r
   return (
     <>
       <PageHeader title="Used bikes report" sub={`${dateLabel(from)} – ${dateLabel(to)} · bikes bought and sold, profit and bike expenses`}
-        actions={<a href={`/api/reports/bikes-pdf?from=${from}&to=${to}`} className={buttonClass("secondary")}><Download className="h-4 w-4" /> Bike sales PDF</a>} />
+        actions={
+          <div className="flex gap-2">
+            <a href={`/api/reports/bikes-pdf?from=${from}&to=${to}`} className={buttonClass("secondary")}><Download className="h-4 w-4" /> Bike sales PDF</a>
+            <a href={`/api/reports/pl-pdf?from=${from}&to=${to}`} className={buttonClass("secondary")}><Download className="h-4 w-4" /> P&amp;L PDF</a>
+          </div>
+        } />
       <ReportNav active="/reports/vehicles" range={range} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
