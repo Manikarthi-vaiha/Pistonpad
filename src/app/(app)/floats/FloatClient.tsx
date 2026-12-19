@@ -73,6 +73,56 @@ export function CreateFloatForm({ financiers }: { financiers: Financier[] }) {
   );
 }
 
+// ── Return form with client-side max validation ──────────────────────────────
+
+function ReturnForm({
+  floatId, balance, payAction, payPending,
+}: {
+  floatId: number;
+  balance: number;
+  payAction: (f: FormData) => void;
+  payPending: boolean;
+}) {
+  const [entered, setEntered] = useState("");
+  const parsed = parseFloat(entered.replace(/[₹,\s]/g, "")) || 0;
+  const exceeded = parsed > balance + 0.01;
+
+  return (
+    <form action={payAction} className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
+      <input type="hidden" name="floatId" value={floatId} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Amount returned ₹" hint={`Max ₹${balance.toLocaleString("en-IN")}`}>
+          <Input
+            name="amountReturned"
+            inputMode="decimal"
+            placeholder={String(balance)}
+            required
+            value={entered}
+            onChange={(e) => setEntered(e.target.value)}
+            onKeyDown={onDecimalKeyDown}
+            onInput={onDecimalInput}
+            className={exceeded ? "border-bad" : undefined}
+          />
+          {exceeded && (
+            <p className="mt-1 text-xs text-bad">
+              Cannot exceed balance of ₹{balance.toLocaleString("en-IN")}
+            </p>
+          )}
+        </Field>
+        <Field label="Date">
+          <Input type="date" name="paymentDate" defaultValue={todayStr()} required />
+        </Field>
+      </div>
+      <Field label="Notes (optional)">
+        <Input name="notes" placeholder="e.g. Paid by NEFT" />
+      </Field>
+      <Button type="submit" variant="primary" disabled={payPending || exceeded || parsed <= 0}>
+        {payPending ? "Saving…" : "Save return"}
+      </Button>
+    </form>
+  );
+}
+
 // ── Float card with payment form ─────────────────────────────────────────────
 
 export function FloatCard({ float, payments }: { float: CashFloat; payments: CashFloatPayment[] }) {
@@ -161,25 +211,8 @@ export function FloatCard({ float, payments }: { float: CashFloat; payments: Cas
         {payState.ok && <div className="mt-2"><Notice tone="good">{payState.ok}</Notice></div>}
         {payState.error && <div className="mt-2"><Notice tone="bad">{payState.error}</Notice></div>}
 
-        {/* Return form */}
         {showPay && (
-          <form action={payAction} className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
-            <input type="hidden" name="floatId" value={float.id} />
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount returned ₹" hint={`Max ₹${float.balance.toLocaleString("en-IN")}`}>
-                <Input name="amountReturned" inputMode="decimal" placeholder={String(float.balance)} required onKeyDown={onDecimalKeyDown} onInput={onDecimalInput} />
-              </Field>
-              <Field label="Date">
-                <Input type="date" name="paymentDate" defaultValue={todayStr()} required />
-              </Field>
-            </div>
-            <Field label="Notes (optional)">
-              <Input name="notes" placeholder="e.g. Paid by NEFT" />
-            </Field>
-            <Button type="submit" variant="primary" disabled={payPending}>
-              {payPending ? "Saving…" : "Save return"}
-            </Button>
-          </form>
+          <ReturnForm floatId={float.id} balance={float.balance} payAction={payAction} payPending={payPending} />
         )}
       </div>
     </Card>
