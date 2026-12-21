@@ -227,13 +227,14 @@ export function PaymentModeSelect({ defaultValue, financiers, salePrice, name = 
 }
 
 /** Multi-row payment-to-seller widget used on the purchase receipt form. */
-export function PurchasePaymentsInput({ purchasePrice, defaultDate }: { purchasePrice: number; defaultDate: string }) {
+export function PurchasePaymentsInput({ purchasePrice, defaultDate, onOverChange }: { purchasePrice: number; defaultDate: string; onOverChange?: (over: boolean) => void }) {
   const [rows, setRows] = useState<PurPayRow[]>([
     { key: 0, date: defaultDate, mode: "Cash", amount: String(purchasePrice) }
   ]);
   const totalPaid = rows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
   const balance = purchasePrice - totalPaid;
   const over = totalPaid > purchasePrice + 0.01;
+  useEffect(() => { onOverChange?.(over); }, [over, onOverChange]);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
@@ -282,6 +283,11 @@ export function PurchasePaymentsInput({ purchasePrice, defaultDate }: { purchase
           <div className="flex items-center justify-between rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px]">
             <span className="font-medium text-warn">Balance owed to seller — will be tracked</span>
             <span className="font-semibold text-warn">₹{balance.toLocaleString("en-IN")}</span>
+          </div>
+        )}
+        {over && (
+          <div className="flex items-center gap-2 rounded-lg border border-bad/40 bg-bad/5 px-3 py-2 text-[13px]">
+            <span className="font-medium text-bad">Total cannot exceed purchase price of ₹{purchasePrice.toLocaleString("en-IN")}</span>
           </div>
         )}
         {!over && balance <= 0.01 && (
@@ -410,6 +416,7 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
 }) {
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(defaults.date || isoDate());
+  const [purOver, setPurOver] = useState(false);
   // On success the server action redirects to the new document.
   const [state, run, pending] = useActionState<VehicleState, FormData>(createVehicleDoc.bind(null, vehicleId, kind), {});
   const sale = kind === "sale";
@@ -434,7 +441,7 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
       <DocFields who={sale ? "Buyer" : "Seller"} nowTime={nowTime} odometerKm={defaults.odometerKm} papers={defaults.papers}
         address={defaults.address} idProof={defaults.idProof} papersLabel={sale ? "Papers handed over" : "Papers received"} />
       {!sale && purchasePrice != null && purchasePrice > 0 ? (
-        <PurchasePaymentsInput purchasePrice={purchasePrice} defaultDate={date} />
+        <PurchasePaymentsInput purchasePrice={purchasePrice} defaultDate={date} onOverChange={setPurOver} />
       ) : !sale ? (
         <Field label="We paid the seller by">
           <Select name="mode" defaultValue={defaults.mode || "Cash"}>
@@ -445,7 +452,9 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
       {state.error ? <Notice tone="bad">{state.error}</Notice> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Close</Button>
-        <Button size="sm" variant="primary" disabled={pending}>{pending ? "Issuing…" : sale ? "Issue sale invoice" : "Issue purchase receipt"}</Button>
+        <Button size="sm" variant="primary" disabled={pending || purOver}>
+          {pending ? "Issuing…" : sale ? "Issue sale invoice" : purOver ? "Payment exceeds purchase price" : "Issue purchase receipt"}
+        </Button>
       </div>
     </form>
   );
