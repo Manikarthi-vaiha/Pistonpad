@@ -44,7 +44,7 @@ export async function saveDailyOpening(date: string, branchId: number, opening: 
 export async function getDailyReport(date: string, branchId: number): Promise<DailyReport> {
   const bf = sql`and branch_id = ${branchId}`;
 
-  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeFinanceDownPayments, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats, bikeReturns] = await Promise.all([
+  const [opening, spareParts, sameDayPayLater, creditCollections, bikeActivity, bikeFinanceDownPayments, bikeDueCollections, expenses, stockIn, floatsIn, floatsOut, openFloats, bikeReturns, bikePurchasePayments] = await Promise.all([
     getDailyOpening(date, branchId),
 
     // Spare parts: Cash payments received on invoices billed today (excludes Pay Later).
@@ -158,6 +158,15 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join vehicles v on v.id = r.vehicle_id
       where r.doc_date = ${date}::date and r.status = 'issued'
         and r.refund_mode = 'Cash' and v.branch_id = ${branchId}`,
+
+    // Subsequent purchase payments to seller recorded today (debit)
+    sql<{ mode: string; total: number }[]>`
+      select p.mode, coalesce(sum(p.amount), 0) as total
+      from purchase_payments p
+      join vehicle_invoices i on i.id = p.invoice_id
+      join vehicles v on v.id = i.vehicle_id
+      where p.paid_on = ${date}::date and i.status = 'issued' and v.branch_id = ${branchId}
+      group by p.mode order by total desc`,
   ]);
 
   const rows: DailyReportRow[] = [];
@@ -209,6 +218,13 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
   // Bike returns refunded in cash today (debit)
   if (Number(bikeReturns[0]?.total ?? 0) > 0) {
     rows.push({ no: no++, label: "Bike return refund — Cash", section: "Bike sales & purchases", debit: Number(bikeReturns[0].total), credit: 0 });
+  }
+
+  // Subsequent seller payments recorded today (debit)
+  for (const r of bikePurchasePayments) {
+    if (Number(r.total) > 0) {
+      rows.push({ no: no++, label: `Bike purchase payment to seller — ${r.mode}`, section: "Bike sales & purchases", debit: Number(r.total), credit: 0 });
+    }
   }
 
   // Expenses (debit)
