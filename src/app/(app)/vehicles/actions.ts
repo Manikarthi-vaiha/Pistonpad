@@ -771,9 +771,13 @@ export async function recordPurchasePaymentAction(vehicleId: number, invoiceId: 
   const newTotal = rows.reduce((s, r) => s + r.amount, 0);
   if (newTotal > remaining + 0.01) return { error: `Payment of ₹${newTotal.toLocaleString("en-IN")} exceeds the balance owed of ₹${remaining.toLocaleString("en-IN")}.` };
 
-  await sql`insert into purchase_payments ${sql(
-    rows.map((r) => ({ invoice_id: invoiceId, mode: r.mode, amount: r.amount, paid_on: dateVal, user_id: user.uid, notes }))
-  )}`;
+  await sql.begin(async (tx) => {
+    await tx`insert into purchase_payments ${tx(
+      rows.map((r) => ({ invoice_id: invoiceId, mode: r.mode, amount: r.amount, paid_on: dateVal, user_id: user.uid, notes }))
+    )}`;
+    // Keep paid_amount on the invoice in sync so the printed receipt shows the running total.
+    await tx`update vehicle_invoices set paid_amount = paid_amount + ${newTotal} where id = ${invoiceId}`;
+  });
   audit("invoice", "purchase_payment", `Recorded purchase payment on receipt ${invoiceId}`,
     { entityId: invoiceId, userId: user.uid, userName: user.name });
   revalidatePath(`/vehicles/${vehicleId}/documents/${invoiceId}`);
