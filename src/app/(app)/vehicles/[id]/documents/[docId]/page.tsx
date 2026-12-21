@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { vehicleDocPdfPath } from "@/lib/pdf/link";
 import { buildDocModel, getDueNotes, getDuePayments, loadVehicleDoc, type DocParty } from "@/lib/vehicle-docs";
 import { getReturnForInvoice } from "@/lib/vehicle-returns";
-import { DocActions, DueSection } from "../../VehicleDocs";
+import { DocActions, DueSection, PurchasePaySection } from "../../VehicleDocs";
 
 export const metadata: Metadata = { title: "Bike document" };
 
@@ -137,6 +137,16 @@ export default async function VehicleDocPage({ params, searchParams }: PageProps
             dueReceivedOn={doc.due_received_on}
             initialNotes={dueNotes}
             initialPayments={duePayments}
+          />
+        </div>
+      ) : null}
+      {doc.kind === "purchase" && data.purchasePayments.length > 0 ? (
+        <div className="no-print mx-auto mt-4 max-w-[900px]">
+          <PurchasePaySection
+            vehicleId={Number(id)}
+            invoiceId={doc.id}
+            purchasePrice={Number(doc.price)}
+            initialPayments={data.purchasePayments}
           />
         </div>
       ) : null}

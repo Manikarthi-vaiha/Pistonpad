@@ -9,12 +9,14 @@ import { isoDate, rupees } from "@/lib/format";
 import type { Financier } from "@/lib/financiers";
 import type { DueNote, DuePayment } from "@/lib/vehicle-docs";
 import { DOC_CHECKLIST } from "@/lib/regno";
-import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, processReturnAction, recordDuePaymentAction, type VehicleState } from "../actions";
+import { addDueNoteAction, cancelVehicleDoc, createVehicleDoc, deleteVehicleDocAction, editVehiclePaymentSplit, markDueReceivedAction, processReturnAction, recordDuePaymentAction, recordPurchasePaymentAction, type VehicleState } from "../actions";
 import { acceptDecimal, onDecimalKeyDown } from "@/lib/decimal-input";
 import { PaymentSplitsInput as SharedPaymentSplitsInput, BIKE_SPLIT_MODES, BILL_SPLIT_MODES } from "@/components/PaymentSplitsInput";
 
 const EDIT_SPLIT_MODES = ["Cash", "UPI", "Card", "Bank", "Cheque"] as const;
 type SplitRow = { key: number; mode: string; amount: string };
+const PURCHASE_PAY_MODES = ["Cash", "UPI", "Bank", "Cheque", "Card"] as const;
+type PurPayRow = { key: number; date: string; mode: string; amount: string };
 import { PhoneInput } from "@/lib/phone-input";
 import { KmInput } from "@/lib/km-input";
 import { NameWithTitleInput } from "@/lib/name-with-title-input";
@@ -224,13 +226,190 @@ export function PaymentModeSelect({ defaultValue, financiers, salePrice, name = 
   );
 }
 
+/** Multi-row payment-to-seller widget used on the purchase receipt form. */
+export function PurchasePaymentsInput({ purchasePrice, defaultDate }: { purchasePrice: number; defaultDate: string }) {
+  const [rows, setRows] = useState<PurPayRow[]>([
+    { key: 0, date: defaultDate, mode: "Cash", amount: String(purchasePrice) }
+  ]);
+  const totalPaid = rows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+  const balance = purchasePrice - totalPaid;
+  const over = totalPaid > purchasePrice + 0.01;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <span className="text-[13px] font-semibold text-ink-2">Payment to seller</span>
+        <button type="button"
+          onClick={() => setRows([...rows, { key: Date.now(), date: defaultDate, mode: "Cash", amount: "" }])}
+          className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+          <Plus className="h-3.5 w-3.5" /> Add payment
+        </button>
+      </div>
+      {rows.map((row, i) => (
+        <div key={row.key} className="flex items-end gap-2">
+          <Field label="Date" className="w-36">
+            <input type="date" name="purDate" value={row.date} max={isoDate()}
+              onChange={(e) => setRows(rows.map((r, j) => j === i ? { ...r, date: e.target.value } : r))}
+              className="h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-sm focus:border-primary focus:outline-none" />
+          </Field>
+          <Field label="Mode" className="w-28">
+            <Select name="purMode" value={row.mode}
+              onChange={(e) => setRows(rows.map((r, j) => j === i ? { ...r, mode: e.target.value } : r))}>
+              {PURCHASE_PAY_MODES.map((m) => <option key={m}>{m}</option>)}
+            </Select>
+          </Field>
+          <Field label="Amount ₹" className="flex-1">
+            <Input name="purAmount" inputMode="decimal" value={row.amount}
+              onChange={(e) => setRows(rows.map((r, j) => j === i ? { ...r, amount: acceptDecimal(e.target.value, r.amount) } : r))}
+              onKeyDown={onDecimalKeyDown}
+              placeholder={String(purchasePrice)} />
+          </Field>
+          {rows.length > 1 ? (
+            <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))}
+              className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line text-ink-3 hover:border-bad hover:text-bad">
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+      ))}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between rounded-lg bg-surface-2 px-3 py-2 text-[13px]">
+          <span className="text-ink-3">Total paid to seller</span>
+          <span className={`font-semibold ${over ? "text-bad" : "text-ink"}`}>
+            ₹{totalPaid.toLocaleString("en-IN")} {over ? "(exceeds price)" : ""}
+          </span>
+        </div>
+        {balance > 0.01 && (
+          <div className="flex items-center justify-between rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px]">
+            <span className="font-medium text-warn">Balance owed to seller — will be tracked</span>
+            <span className="font-semibold text-warn">₹{balance.toLocaleString("en-IN")}</span>
+          </div>
+        )}
+        {!over && balance <= 0.01 && (
+          <div className="flex items-center justify-between rounded-lg border border-good/30 bg-good/5 px-3 py-2 text-[13px]">
+            <span className="text-good font-medium">Fully paid</span>
+            <span className="font-semibold text-good">₹{purchasePrice.toLocaleString("en-IN")}</span>
+          </div>
+        )}
+      </div>
+      {/* Hidden mode field for backward compat */}
+      <input type="hidden" name="mode" value={rows.length === 1 ? rows[0].mode : "Multiple"} />
+    </div>
+  );
+}
+
+export type PurchasePaymentProp = { id: number; mode: string; amount: number; paid_on: string; user_name: string | null; notes: string };
+
+/** Panel shown below a purchase receipt for tracking partial payments to seller. */
+export function PurchasePaySection({
+  vehicleId, invoiceId, purchasePrice, initialPayments,
+}: {
+  vehicleId: number; invoiceId: number; purchasePrice: number; initialPayments: PurchasePaymentProp[];
+}) {
+  const totalPaid = initialPayments.reduce((s, p) => s + Number(p.amount), 0);
+  const remaining = Math.max(0, purchasePrice - totalPaid);
+  const isFullyPaid = remaining < 0.01;
+
+  const [showForm, setShowForm] = useState(false);
+  const [payDate, setPayDate] = useState(isoDate());
+  const [splitTotal, setSplitTotal] = useState(0);
+  const [pending, startTransition] = useTransition();
+
+  const bound = recordPurchasePaymentAction.bind(null, vehicleId, invoiceId);
+  const [state, formAction] = useActionState<VehicleState & { key?: number }, FormData>(bound, {});
+
+  const seenKey = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (state.ok && state.key !== seenKey.current) { seenKey.current = state.key; setShowForm(false); setSplitTotal(0); }
+  }, [state.ok, state.key]);
+
+  return (
+    <div className="mt-4 space-y-3 rounded-xl border border-warn/40 bg-warn-soft/20 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-warn">
+            {isFullyPaid ? "Fully paid to seller" : "Balance owed to seller"}
+          </p>
+          <p className={cx("mt-0.5 text-xl font-bold tabular-nums", isFullyPaid ? "text-ink-3 line-through" : "text-warn")}>
+            ₹{purchasePrice.toLocaleString("en-IN")}
+          </p>
+          {!isFullyPaid && (
+            <p className="mt-0.5 text-[12px] text-ink-3">
+              Paid: ₹{totalPaid.toLocaleString("en-IN")} · Still owed: ₹{remaining.toLocaleString("en-IN")}
+            </p>
+          )}
+        </div>
+        {!isFullyPaid && !showForm && (
+          <button type="button" onClick={() => setShowForm(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-primary/90">
+            <Plus className="h-3.5 w-3.5" /> Record payment
+          </button>
+        )}
+      </div>
+
+      {initialPayments.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Payments to seller</p>
+          {initialPayments.map((p) => (
+            <div key={p.id} className="flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-[13px]">
+              <div>
+                <p className="font-medium text-ink">{p.mode} · ₹{Number(p.amount).toLocaleString("en-IN")}</p>
+                <p className="mt-0.5 text-[11px] text-ink-3">
+                  {new Date(p.paid_on).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  {p.user_name ? ` · ${p.user_name}` : ""}
+                  {p.notes ? ` · ${p.notes}` : ""}
+                </p>
+              </div>
+              <CheckCircle2 className="h-4 w-4 text-green-500" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!isFullyPaid && showForm && (
+        <form action={formAction} className="space-y-3 rounded-xl border border-primary/30 bg-surface p-3">
+          <p className="text-[13px] font-semibold text-ink">Record payment to seller</p>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-ink-2">Payment date</label>
+            <input type="date" name="purPayDate" value={payDate} max={isoDate()}
+              onChange={(e) => setPayDate(e.target.value)}
+              className="h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-sm focus:border-primary focus:outline-none" />
+          </div>
+          <SharedPaymentSplitsInput
+            balance={remaining}
+            fieldPrefix="purPay"
+            modes={[...PURCHASE_PAY_MODES]}
+            onTotalChange={setSplitTotal}
+          />
+          <Field label="Notes (optional)">
+            <Input name="purPayNotes" placeholder="e.g. Paid via HDFC transfer" />
+          </Field>
+          {state.error && <p className="text-[12px] text-red-500">{state.error}</p>}
+          {state.ok && <p className="text-[12px] text-green-600">{state.ok}</p>}
+          <div className="flex gap-2">
+            <button type="submit" disabled={pending || splitTotal <= 0}
+              className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-60 hover:bg-primary/90">
+              {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+              Save payment
+            </button>
+            <button type="button" onClick={() => setShowForm(false)}
+              className="rounded-lg border border-line px-3 py-1.5 text-[13px] text-ink-2 hover:bg-surface-2">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** Issue a purchase receipt, or a sale invoice for a bike sold before invoices existed. */
-export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financiers, salePrice }: {
+export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financiers, salePrice, purchasePrice }: {
   vehicleId: number; kind: "sale" | "purchase"; nowTime: string; summary: string;
-  financiers: Financier[]; salePrice?: number;
+  financiers: Financier[]; salePrice?: number; purchasePrice?: number;
   defaults: { date: string; party: string; phone: string; address: string; idProof: string; mode: string; odometerKm: number | null; papers: string[] };
 }) {
   const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(defaults.date || isoDate());
   // On success the server action redirects to the new document.
   const [state, run, pending] = useActionState<VehicleState, FormData>(createVehicleDoc.bind(null, vehicleId, kind), {});
   const sale = kind === "sale";
@@ -241,17 +420,28 @@ export function DocForm({ vehicleId, kind, defaults, nowTime, summary, financier
     <form action={run} className="flex w-full flex-col gap-3 rounded-xl border border-line bg-surface-2/50 p-4">
       <p className="text-[13px] text-ink-2">{summary}</p>
       <div className="grid grid-cols-2 gap-3">
-        <Field label={sale ? "Sale date" : "Purchase date"}><DatePicker name="date" defaultValue={defaults.date || isoDate()} max={isoDate()} ariaLabel="Date" /></Field>
-        <Field label={sale ? "Paid by" : "We paid the seller by"}>
-          {sale
-            ? <PaymentModeSelect defaultValue={defaults.mode || "Cash"} financiers={financiers} salePrice={salePrice} />
-            : <Select name="mode" defaultValue={defaults.mode || "Cash"}>{BIKE_PAYMENT_MODES.filter((m) => m !== "Finance").map((m) => <option key={m}>{m}</option>)}</Select>}
+        <Field label={sale ? "Sale date" : "Purchase date"} className={sale ? undefined : "col-span-2"}>
+          <DatePicker name="date" value={date} onChange={setDate} max={isoDate()} ariaLabel="Date" />
         </Field>
+        {sale && (
+          <Field label="Paid by">
+            <PaymentModeSelect defaultValue={defaults.mode || "Cash"} financiers={financiers} salePrice={salePrice} />
+          </Field>
+        )}
         <Field label={sale ? "Buyer name" : "Seller name (as on RC)"} className="col-span-2"><NameWithTitleInput name="party" defaultValue={defaults.party} required /></Field>
         <Field label={sale ? "Buyer phone" : "Seller phone"} className="col-span-2"><PhoneInput name="phone" defaultValue={defaults.phone} /></Field>
       </div>
       <DocFields who={sale ? "Buyer" : "Seller"} nowTime={nowTime} odometerKm={defaults.odometerKm} papers={defaults.papers}
         address={defaults.address} idProof={defaults.idProof} papersLabel={sale ? "Papers handed over" : "Papers received"} />
+      {!sale && purchasePrice != null && purchasePrice > 0 ? (
+        <PurchasePaymentsInput purchasePrice={purchasePrice} defaultDate={date} />
+      ) : !sale ? (
+        <Field label="We paid the seller by">
+          <Select name="mode" defaultValue={defaults.mode || "Cash"}>
+            {BIKE_PAYMENT_MODES.filter((m) => m !== "Finance").map((m) => <option key={m}>{m}</option>)}
+          </Select>
+        </Field>
+      ) : null}
       {state.error ? <Notice tone="bad">{state.error}</Notice> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Close</Button>

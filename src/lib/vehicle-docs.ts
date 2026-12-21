@@ -81,9 +81,13 @@ export async function issueVehicleDoc(tx: Tx, input: VehicleDocInput) {
     paid = v.loan_paid_by === "buyer" ? price - loan : price;
   } else {
     if (v.purchase_price == null) throw new DocError("Enter what you paid for the bike (Edit → Prices) first.");
-    paid = Number(v.purchase_price);
+    const fullPurchasePrice = Number(v.purchase_price);
+    // Allow partial initial payment (rest tracked in purchase_payments table).
+    paid = input.amountPaidNow != null && input.amountPaidNow >= 0 && input.amountPaidNow <= fullPurchasePrice
+      ? input.amountPaidNow
+      : fullPurchasePrice;
     // When the shop or the next buyer clears the seller's loan, the deal was worth paid + loan.
-    price = paid + (hasLoan && (v.loan_paid_by === "shop" || v.loan_paid_by === "buyer") ? loan : 0);
+    price = fullPurchasePrice + (hasLoan && (v.loan_paid_by === "shop" || v.loan_paid_by === "buyer") ? loan : 0);
   }
 
   const series = SERIES[input.kind];
@@ -154,8 +158,10 @@ export type DocShop = {
   shop_name: string; address: string; phone: string; email: string; gstin: string; logo: Buffer | null; logo_type: string | null; logo_version: number;
 };
 
+export type PurchasePayment = { id: number; mode: string; amount: number; paid_on: string; user_name: string | null; notes: string };
+
 export async function loadVehicleDoc(id: number) {
-  const [[doc], [shopRow], splits] = await Promise.all([
+  const [[doc], [shopRow], splits, purchasePayments] = await Promise.all([
     sql<VehicleDoc[]>`
       select d.*, to_char(d.doc_date, 'YYYY-MM-DD') as doc_date, u.name as created_by
       from vehicle_invoices d left join users u on u.id = d.user_id where d.id = ${id}`,
@@ -179,13 +185,18 @@ export async function loadVehicleDoc(id: number) {
     sql<{ mode: string; amount: number }[]>`
       select mode, amount::float as amount from vehicle_invoice_payments
       where invoice_id = ${id} order by sort_order`,
+    sql<PurchasePayment[]>`
+      select p.id, p.mode, p.amount::float as amount, to_char(p.paid_on, 'YYYY-MM-DD') as paid_on,
+             u.name as user_name, p.notes
+      from purchase_payments p left join users u on u.id = p.user_id
+      where p.invoice_id = ${id} order by p.paid_on, p.id`,
   ]);
   if (!doc || !shopRow) return null;
   const { branch_id, branch_has_logo, branch_logo_version, ...shop } = shopRow;
   const logo_url = branch_has_logo
     ? `/api/shop-logo?branch=${branch_id}&v=${branch_logo_version}`
     : shop.logo ? `/api/shop-logo?v=${shop.logo_version}` : null;
-  return { doc, shop, logo_url, splits };
+  return { doc, shop, logo_url, splits, purchasePayments };
 }
 
 /**

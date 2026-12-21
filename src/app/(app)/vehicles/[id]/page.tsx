@@ -336,6 +336,7 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
             <div className={cx("flex flex-wrap gap-2 px-5 py-4", docs.length && "border-t border-line")}>
               {!openPurchase ? (
                 <DocForm vehicleId={v.id} kind="purchase" nowTime={nowTime} financiers={financiers}
+                  purchasePrice={v.purchase_price != null ? Number(v.purchase_price) : undefined}
                   summary={v.purchase_price != null
                     ? `From ${v.current_owner || "the owner"} for ${rupees(v.purchase_price)}${LOAN_IN_COST.includes(v.loan_paid_by) && v.loan_status !== "none" && Number(v.loan_closure_amount) ? ` + ${rupees(v.loan_closure_amount)} loan with ${v.hypothecation || "the financier"}` : ""}. To change the amounts, edit the bike's prices.`
                     : "Enter what you paid for the bike (Edit → Prices) before issuing a purchase receipt."}

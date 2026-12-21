@@ -421,9 +421,21 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
   const r = docSchema.safeParse({ date: str(f, "date"), party: str(f, "party"), phone: str(f, "phone"), mode: str(f, "mode"), ...docFieldValues(f) });
   if (!r.success) return { error: r.error.issues[0]?.message ?? "Check the details." };
   const d = r.data;
+
+  // Sale invoice: payment mode splits (same-day, multiple modes)
   const payModes = f.getAll("payMode").map(String).filter(Boolean);
   const payAmounts = f.getAll("payAmount").map((a) => parseFloat(String(a)) || 0);
   const validSplits = payModes.map((mode, i) => ({ mode, amount: payAmounts[i] ?? 0 })).filter((s) => s.amount > 0);
+
+  // Purchase receipt: installment payments to seller (each with its own date)
+  const purModes = f.getAll("purMode").map(String).filter(Boolean);
+  const purAmounts = f.getAll("purAmount").map((a) => parseFloat(String(a)) || 0);
+  const purDates = f.getAll("purDate").map(String);
+  const validPurPayments = purModes
+    .map((mode, i) => ({ mode, amount: purAmounts[i] ?? 0, paid_on: purDates[i] || d.date }))
+    .filter((p) => p.amount > 0);
+  const initialPaid = validPurPayments.reduce((s, p) => s + p.amount, 0);
+
   let doc: { id: number; doc_no: string };
   try {
     doc = await sql.begin(async (tx) => {
@@ -441,6 +453,8 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
       const newDoc = await issueVehicleDoc(tx, {
         vehicleId, kind, date: d.date, time: d.time, partyName: d.party, partyPhone: d.phone, partyAddress: d.address,
         partyIdProof: d.idProof, paymentMode: d.mode, odometerKm: d.odometerKm, papers: d.papers, notes: d.notes, userId: user.uid,
+        // Pass initial paid amount for purchase receipts so paid_amount reflects partial payment.
+        amountPaidNow: kind === "purchase" && initialPaid > 0 ? initialPaid : undefined,
         buyerFinanceId: d.buyerFinanceId, buyerFinanceName: d.buyerFinanceName,
         buyerDownPayment: d.buyerDownPayment,
         buyerDownPaymentMode: d.buyerDownPaymentSplits && d.buyerDownPaymentSplits.length > 1 ? "Multiple" : (d.buyerDownPaymentSplits?.[0]?.mode ?? d.buyerDownPaymentMode),
@@ -452,6 +466,11 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
       if (validSplits.length > 0) {
         await tx`insert into vehicle_invoice_payments ${tx(
           validSplits.map((s, i) => ({ invoice_id: newDoc.id, mode: s.mode, amount: s.amount, sort_order: i }))
+        )}`;
+      }
+      if (kind === "purchase" && validPurPayments.length > 0) {
+        await tx`insert into purchase_payments ${tx(
+          validPurPayments.map((p) => ({ invoice_id: newDoc.id, mode: p.mode, amount: p.amount, paid_on: p.paid_on, user_id: user.uid }))
         )}`;
       }
       return newDoc;
@@ -727,4 +746,36 @@ export async function processReturnAction(
     console.error(e);
     return { error: "Could not process the return. Please try again." };
   }
+}
+
+/** Records an additional payment to the seller on a purchase receipt. */
+export async function recordPurchasePaymentAction(vehicleId: number, invoiceId: number, _: VehicleState, f: FormData): Promise<VehicleState & { key?: number }> {
+  const user = await requireUser();
+  const modes = f.getAll("purPayMode").map(String).filter(Boolean);
+  const amounts = f.getAll("purPayAmount").map((a) => parseFloat(String(a)) || 0);
+  const dateVal = String(f.get("purPayDate") ?? "");
+  const notes = String(f.get("purPayNotes") ?? "");
+  if (!dateVal || !/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) return { error: "Choose a payment date." };
+  const rows = modes.map((mode, i) => ({ mode, amount: amounts[i] ?? 0 })).filter((r) => r.amount > 0);
+  if (rows.length === 0) return { error: "Enter an amount greater than zero." };
+
+  const [inv] = await sql<{ price: number; paid_amount: number; status: string; kind: string }[]>`
+    select price::float as price, paid_amount::float as paid_amount, status, kind
+    from vehicle_invoices where id = ${invoiceId}`;
+  if (!inv || inv.kind !== "purchase") return { error: "Purchase receipt not found." };
+  if (inv.status === "cancelled") return { error: "Cannot record payment on a cancelled receipt." };
+
+  const [{ total_paid }] = await sql<{ total_paid: number }[]>`
+    select coalesce(sum(amount), 0)::float as total_paid from purchase_payments where invoice_id = ${invoiceId}`;
+  const remaining = inv.price - (total_paid ?? 0);
+  const newTotal = rows.reduce((s, r) => s + r.amount, 0);
+  if (newTotal > remaining + 0.01) return { error: `Payment of ₹${newTotal.toLocaleString("en-IN")} exceeds the balance owed of ₹${remaining.toLocaleString("en-IN")}.` };
+
+  await sql`insert into purchase_payments ${sql(
+    rows.map((r) => ({ invoice_id: invoiceId, mode: r.mode, amount: r.amount, paid_on: dateVal, user_id: user.uid, notes }))
+  )}`;
+  audit("invoice", "purchase_payment", `Recorded purchase payment on receipt ${invoiceId}`,
+    { entityId: invoiceId, userId: user.uid, userName: user.name });
+  revalidatePath(`/vehicles/${vehicleId}/documents/${invoiceId}`);
+  return { ok: `Payment of ₹${newTotal.toLocaleString("en-IN")} recorded.`, key: Date.now() };
 }
