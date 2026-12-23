@@ -166,6 +166,7 @@ export async function getDailyReport(date: string, branchId: number): Promise<Da
       join vehicle_invoices i on i.id = p.invoice_id
       join vehicles v on v.id = i.vehicle_id
       where p.paid_on = ${date}::date and i.status = 'issued' and v.branch_id = ${branchId}
+        and p.is_initial = false
       group by p.mode order by total desc`,
   ]);
 

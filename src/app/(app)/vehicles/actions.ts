@@ -470,7 +470,7 @@ export async function createVehicleDoc(vehicleId: number, kind: VehicleDocKind, 
       }
       if (kind === "purchase" && validPurPayments.length > 0) {
         await tx`insert into purchase_payments ${tx(
-          validPurPayments.map((p) => ({ invoice_id: newDoc.id, mode: p.mode, amount: p.amount, paid_on: p.paid_on, user_id: user.uid }))
+          validPurPayments.map((p) => ({ invoice_id: newDoc.id, mode: p.mode, amount: p.amount, paid_on: p.paid_on, user_id: user.uid, is_initial: true }))
         )}`;
       }
       return newDoc;
